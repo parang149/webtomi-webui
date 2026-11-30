@@ -36,12 +36,14 @@ export function codeFields(title: string, manual: string) {
   return { codeManual: m || null, code, codeKey: codeKey(code) }
 }
 
-type Stat = { count?: number; last?: string; savepath?: string } | undefined
+type Stat = { count?: number; last?: string; savepath?: string; slot?: string; torrents?: string[] } | undefined
 type DetailItem = { url: string; urls?: string[]; code?: string | null; status: string; deletedAt: number | null; tags?: string[]; note?: string
   createdAt?: number; completedAt?: number | null; lastViewedAt?: number | null; supjav?: { date?: string | null }; nyaa?: Record<string, Stat> | null }
 const when = (v?: number | string | null) => (v ? new Date(v).toLocaleString() : '')
 const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)}` : '')
 /** TAPS 상세 보기 줄 [이름, 값] — 확장 상세 보기와 같은 순서, 빈 값은 뺌 */
+// nyaa 토렌트 번호(sukebei-123 / nyaa-123) → 토렌트 페이지 주소
+export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
 export function detailRows(i: DetailItem): [string, string][] {
   const st = i.deletedAt !== null ? '휴지통' : ({ unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>)[i.status] || i.status
   const n = i.nyaa || {}
@@ -50,7 +52,7 @@ export function detailRows(i: DetailItem): [string, string][] {
     ['태그', (i.tags || []).join(', ')], ['메모', i.note || ''],
     ['수집 날짜', when(i.createdAt)], ['포스트 날짜', i.supjav?.date || ''], ['완료 날짜', when(i.completedAt)],
     ['마지막 확인', when(i.lastViewedAt)], ['휴지통 날짜', when(i.deletedAt)],
-    ['nyaa 열람', stat(n.viewed)], ['nyaa 검색', stat(n.searched)], ['nyaa 다운로드', stat(n.downloaded)], ['저장 경로', n.downloaded?.savepath || ''],
+    ['nyaa 열람', stat(n.viewed)], ['nyaa 검색', stat(n.searched)], ['nyaa 다운로드', stat(n.downloaded)], ['저장 경로', [n.downloaded?.slot, n.downloaded?.savepath].filter(Boolean).join(' · ')], ['nyaa 주소', (n.downloaded?.torrents || []).map(torrentUrl).filter(Boolean).join('\n')],
   ]
   return rows.filter(r => r[1])
 }

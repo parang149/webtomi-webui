@@ -7,13 +7,13 @@ import { codeFields, detailRows, newestCompare } from './code'
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
-const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '도메인', value: 'domain' }, { label: '제목', value: 'title' }, { label: '최근 확인', value: 'recent' }]
-const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: 'nyaa 기록만', value: 'record' }]
+const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }]
+const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }]
 
 const items = ref<VaultItem[]>([])
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
-const source = ref<'all' | 'supjav' | 'nocode' | 'record'>('all')
-const sort = ref(localStorage.getItem('taps-sort') || 'newest')
+const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload'>('all')
+const sort = ref(['newest', 'order', 'recent'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
 const search = ref('')
 const page = ref(1)
 const busy = ref(false)
@@ -25,11 +25,14 @@ watch(sort, v => localStorage.setItem('taps-sort', v))
 
 const domain = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 const isSupjav = (i: VaultItem) => i.tags?.includes('supjav') || i.url.startsWith('https://supjav.com/')
-const listed = computed(() => items.value.filter(i => source.value === 'record' ? i.recordOnly : !i.recordOnly && (source.value === 'all' || (source.value === 'nocode' ? !i.codeKey : isSupjav(i)))))
+// nyaa로 받은 품번은 기록 전용이어도 표시(완료), 열람·검색만 한 기록 전용은 숨김
+const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count
+const listable = (_i: VaultItem) => true // 기록 전용도 표시(완료 상태)
+const listed = computed(() => items.value.filter(i => listable(i) && (source.value === 'all' || (source.value === 'download' ? got(i) : source.value === 'notdownload' ? !got(i) : source.value === 'nocode' ? !i.codeKey : isSupjav(i)))))
 const counts = computed(() => {
   const c = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 }
   for (const i of items.value) {
-    if (i.recordOnly) continue
+    if (!listable(i)) continue
     if (i.deletedAt !== null) { c.trash++; continue }
     c.total++; c[i.status]++
   }
@@ -39,11 +42,20 @@ const tabs = computed(() => [
   { label: '미완료', value: 'active' }, { label: `확인 중${counts.value.reviewing ? ` ${counts.value.reviewing}` : ''}`, value: 'reviewing' }, { label: `완료 ${counts.value.done}`, value: 'done' },
   { label: '전체', value: 'all' }, { label: `휴지통${counts.value.trash ? ` ${counts.value.trash}` : ''}`, value: 'trash' },
 ])
-const visible = computed(() => {
+// 완료·전체 탭에서만: 받음 여부 선택
+const gotSel = ref<'all' | 'download' | 'notdownload'>('all')
+const gotShown = computed(() => view.value === 'done' || view.value === 'all')
+const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: `${label} ${gotCounts.value[value as 'all']}` })))
+const inTab = computed(() => {
   const q = search.value.trim().toLocaleLowerCase()
-  const list = listed.value
+  return listed.value
     .filter(i => view.value === 'trash' ? i.deletedAt !== null : i.deletedAt === null && (view.value === 'all' || (view.value === 'active' ? i.status !== 'done' : i.status === view.value)))
     .filter(i => !q || `${i.title}\n${i.url}\n${i.note}\n${i.code || ''}`.toLocaleLowerCase().includes(q))
+})
+const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
+const visible = computed(() => {
+  const g = gotShown.value ? gotSel.value : 'all'
+  const list = inTab.value.filter(i => g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true)
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
     newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
     domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => a.title.localeCompare(b.title),
@@ -53,7 +65,7 @@ const visible = computed(() => {
 })
 const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / PER_PAGE)))
 const shown = computed(() => visible.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE))
-watch([view, source, sort, search], () => { page.value = 1; selecting.value = false; selected.value = new Set() })
+watch([view, source, sort, search, gotSel], () => { page.value = 1; selecting.value = false; selected.value = new Set() })
 watch(pages, n => { if (page.value > n) page.value = n })
 
 let loading: Promise<void> | null = null, again = false
@@ -141,7 +153,7 @@ function menu(item: VaultItem) {
      { label: '메모 / 태그', icon: 'i-lucide-pencil', onSelect: () => showEdit(item) }],
     [{ label: '휴지통으로', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => act(item, 'delete') }]]
 }
-const sub = (i: VaultItem) => [STATUS[i.status], domain(i.url), i.supjav?.date, i.note ? '메모' : '', i.nyaa?.downloaded?.count ? '받음' : ''].filter(Boolean).join(' · ')
+const sub = (i: VaultItem) => [STATUS[i.status], domain(i.url), i.supjav?.date, i.note ? '메모' : '', i.nyaa?.downloaded?.count ? '받음' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
 
 let events: EventSource | null = null
 onMounted(() => {
@@ -160,6 +172,7 @@ onBeforeUnmount(() => events?.close())
       </div>
     </div>
     <UTabs v-model="view" :items="tabs" :content="false" size="md" class="w-full" />
+    <UTabs v-if="gotShown" v-model="gotSel" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
     <div class="flex flex-wrap gap-1.5">
       <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번 검색" class="min-w-40 flex-1" :maxlength="500" />
       <USelect v-model="source" size="md" :items="SOURCES" class="w-32" aria-label="출처" />
@@ -200,7 +213,7 @@ onBeforeUnmount(() => events?.close())
         </button>
         <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
           <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
-          <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.nyaa?.downloaded?.count"> · 받음</template></span>
+          <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.nyaa?.downloaded?.count"> · 받음<template v-if="item.nyaa.downloaded.slot"> · {{ item.nyaa.downloaded.slot }}</template></template></span>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="saving.has(item.id)" />
           </UDropdownMenu>
@@ -230,7 +243,7 @@ onBeforeUnmount(() => events?.close())
         <div v-if="detail" class="taps-detail">
           <img v-if="detail.supjav?.thumb" :src="detail.supjav.thumb" alt="" referrerpolicy="no-referrer" />
           <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener">{{ detail.url }}</a>
-          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></template></dl>
+          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="k === 'nyaa 주소'"><a v-for="u in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else>{{ v }}</template></dd></template></dl>
           <form class="flex gap-1.5" @submit.prevent="saveCode">
             <UInput v-model="codeInput" placeholder="품번 직접 입력 (비우면 제목에서 자동)" class="flex-1" />
             <UButton type="submit" size="sm" variant="soft" :loading="saving.has(detail.id)">저장</UButton>

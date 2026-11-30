@@ -7,7 +7,7 @@ export type VaultItem = {
   lastViewedAt?: number | null; urls?: string[]; code?: string | null; codeKey?: string | null; codeManual?: string | null
   recordOnly?: boolean; nyaa?: Record<string, NyaaStat | undefined> | null
 }
-export type NyaaStat = { count?: number; first?: string; last?: string; savepath?: string }
+export type NyaaStat = { count?: number; first?: string; last?: string; savepath?: string; slot?: string; torrents?: string[] }
 export type VaultStatus = { token: string | null; count: number; clients: { id: string; name: string; last_seen: number }[] }
 
 /** 탭 보관함 연동(토큰)이 켜져 있으면 주 메뉴에 TAPS 탭을 보인다. */
