@@ -3,7 +3,7 @@ import { ref } from 'vue'
 export type VaultItem = {
   id: string; url: string; title: string; status: 'unread' | 'reviewing' | 'done'; note: string; tags: string[]
   createdAt: number; updatedAt: number; completedAt: number | null; deletedAt: number | null
-  supjav?: { id?: string; thumb?: string | null; date?: string | null }
+  supjav?: { id?: string; thumb?: string | null; date?: string | null; seq?: number }
   lastViewedAt?: number | null; urls?: string[]; code?: string | null; codeKey?: string | null; codeManual?: string | null
   recordOnly?: boolean; nyaa?: Record<string, NyaaStat | undefined> | null
 }

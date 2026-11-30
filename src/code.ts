@@ -1,4 +1,20 @@
 // 품번 규칙: 확장 extension/code.js와 똑같이 유지 (AHK ExtractByTitle, 제목만). 규칙 문서: fc-nyaa/docs/query-normalization.md
+// 최신순 = 포스트 날짜순(확장 model.js newestCompare와 같은 규칙). 같은 날짜: 둘 다 날짜별 번호(seq)면 큰 것, 둘 다 목록 수집 항목이면 저장 시각, 아니면 글 번호 큰 것. 날짜 없으면 맨 뒤 저장 시각 최신순.
+type Sortable = { id: string; createdAt: number; sources?: unknown[]; supjav?: { id?: string; date?: string | null; seq?: number } }
+export function newestCompare(a: Sortable, b: Sortable): number {
+  const da = a.supjav?.date || '', db = b.supjav?.date || ''
+  if (da !== db) return !da ? 1 : !db ? -1 : db.localeCompare(da)
+  if (da) {
+    const ra = a.supjav?.seq, rb = b.supjav?.seq
+    if (ra != null && rb != null) { if (ra !== rb) return rb - ra }
+    else if (!a.sources?.length && !b.sources?.length && a.createdAt !== b.createdAt) return b.createdAt - a.createdAt
+    if (!a.sources?.length && !b.sources?.length && a.createdAt !== b.createdAt) return b.createdAt - a.createdAt
+    const ia = Number(a.supjav?.id) || 0, ib = Number(b.supjav?.id) || 0
+    if (ia !== ib) return ib - ia
+  }
+  return b.createdAt - a.createdAt || b.id.localeCompare(a.id)
+}
+
 export function extractCode(title = ''): string | null {
   const s = String(title)
   const t = s.toLowerCase()

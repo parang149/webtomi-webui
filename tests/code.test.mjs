@@ -21,3 +21,10 @@ test('상세 줄은 빈 값을 뺀다', () => {
   const rows = detailRows({ url: 'u1', urls: ['u1', 'u2'], code: '5014499', status: 'done', deletedAt: null, tags: [], nyaa: { downloaded: { count: 2, last: '2026-11-27T00:00:00Z', savepath: 'D:/x' } } })
   assert.deepEqual(rows.map(r => r[0]), ['품번', '상태', '다른 주소', 'nyaa 다운로드', '저장 경로'])
 })
+
+test('TAPS newest = post date order like the extension', async () => {
+  const { newestCompare } = await import('../src/code.ts')
+  const it = (id, createdAt, supjav) => ({ id, createdAt, supjav })
+  const items = [it('plain', 9), it('a', 2, { id: '10', date: '2026-11-01', seq: 1 }), it('b', 3, { id: '30', date: '2026-11-01', seq: 2 }), it('x', 7, { id: '1', date: '2026-11-02' }), it('y', 6, { id: '2', date: '2026-11-02' })]
+  assert.deepEqual(items.sort(newestCompare).map(i => i.id), ['x', 'y', 'b', 'a', 'plain'])
+})

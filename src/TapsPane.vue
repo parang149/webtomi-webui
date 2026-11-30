@@ -2,7 +2,7 @@
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, detailRows } from './code'
+import { codeFields, detailRows, newestCompare } from './code'
 
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
@@ -45,7 +45,7 @@ const visible = computed(() => {
     .filter(i => view.value === 'trash' ? i.deletedAt !== null : i.deletedAt === null && (view.value === 'all' || (view.value === 'active' ? i.status !== 'done' : i.status === view.value)))
     .filter(i => !q || `${i.title}\n${i.url}\n${i.note}\n${i.code || ''}`.toLocaleLowerCase().includes(q))
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
-    newest: (a, b) => b.createdAt - a.createdAt, order: (a, b) => a.createdAt - b.createdAt,
+    newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
     domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => a.title.localeCompare(b.title),
     recent: (a, b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0),
   }
