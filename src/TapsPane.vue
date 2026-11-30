@@ -2,17 +2,17 @@
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, detailRows, newestCompare } from './code'
+import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS } from './code'
 
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
 const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }]
-const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }]
+const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }]
 
 const items = ref<VaultItem[]>([])
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
-const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload'>('all')
+const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold'>('all')
 const sort = ref(['newest', 'order', 'recent'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
 const search = ref('')
 const page = ref(1)
@@ -28,7 +28,7 @@ const isSupjav = (i: VaultItem) => i.tags?.includes('supjav') || i.url.startsWit
 // nyaa로 받은 품번은 기록 전용이어도 표시(완료), 열람·검색만 한 기록 전용은 숨김
 const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count
 const listable = (_i: VaultItem) => true // 기록 전용도 표시(완료 상태)
-const listed = computed(() => items.value.filter(i => listable(i) && (source.value === 'all' || (source.value === 'download' ? got(i) : source.value === 'notdownload' ? !got(i) : source.value === 'nocode' ? !i.codeKey : isSupjav(i)))))
+const listed = computed(() => items.value.filter(i => listable(i) && (source.value === 'all' || (source.value === 'download' ? got(i) : source.value === 'notdownload' ? !got(i) : source.value === 'fc2db' ? !!i.fc2 && !i.fc2.hold : source.value === 'fc2hold' ? !!i.fc2?.hold : source.value === 'nofc2db' ? /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2 : source.value === 'nocode' ? !i.codeKey : isSupjav(i)))))
 const counts = computed(() => {
   const c = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 }
   for (const i of items.value) {
@@ -50,7 +50,7 @@ const inTab = computed(() => {
   const q = search.value.trim().toLocaleLowerCase()
   return listed.value
     .filter(i => view.value === 'trash' ? i.deletedAt !== null : i.deletedAt === null && (view.value === 'all' || (view.value === 'active' ? i.status !== 'done' : i.status === view.value)))
-    .filter(i => !q || `${i.title}\n${i.url}\n${i.note}\n${i.code || ''}`.toLocaleLowerCase().includes(q))
+    .filter(i => !q || `${i.title}\n${i.url}\n${i.note}\n${i.code || ''}\n${i.fc2?.seller?.name || ''}\n${(i.fc2?.actors || []).map(x => x.name).join(' ')}\n${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}\n${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q))
 })
 const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
 const visible = computed(() => {
@@ -120,6 +120,9 @@ async function emptyTrash() {
 
 // 상세 보기 + 품번 직접 입력
 const detail = ref<VaultItem | null>(null)
+// 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
+const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
+function searchFor(name: string) { detail.value = null; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
 const codeInput = ref('')
 const detailOpen = computed({ get: () => !!detail.value, set: v => { if (!v) detail.value = null } })
 const showDetail = (item: VaultItem) => { detail.value = item; codeInput.value = item.codeManual || '' }
@@ -174,7 +177,7 @@ onBeforeUnmount(() => events?.close())
     <UTabs v-model="view" :items="tabs" :content="false" size="md" class="w-full" />
     <UTabs v-if="gotShown" v-model="gotSel" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
     <div class="flex flex-wrap gap-1.5">
-      <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번 검색" class="min-w-40 flex-1" :maxlength="500" />
+      <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500" />
       <USelect v-model="source" size="md" :items="SOURCES" class="w-32" aria-label="출처" />
       <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
       <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="refresh" />
@@ -207,7 +210,7 @@ onBeforeUnmount(() => events?.close())
       <p v-if="!shown.length" class="col-span-full py-8 text-center text-muted">표시할 항목이 없습니다.</p>
       <div v-for="item in shown" :key="item.id" class="relative flex flex-col overflow-hidden rounded-lg border border-default bg-elevated/40" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
         <button type="button" class="text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : open(item)">
-          <img v-if="item.supjav?.thumb" :src="item.supjav.thumb" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
+          <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
           <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
           <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ item.title || '(제목 없음)' }}</span>
         </button>
@@ -241,9 +244,9 @@ onBeforeUnmount(() => events?.close())
     <UModal v-model:open="detailOpen" title="상세 정보" :description="detail?.title || '(제목 없음)'">
       <template #body>
         <div v-if="detail" class="taps-detail">
-          <img v-if="detail.supjav?.thumb" :src="detail.supjav.thumb" alt="" referrerpolicy="no-referrer" />
+          <img v-if="thumbOf(detail)" :src="thumbOf(detail)" alt="" referrerpolicy="no-referrer" />
           <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener">{{ detail.url }}</a>
-          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="k === 'nyaa 주소'"><a v-for="u in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else>{{ v }}</template></dd></template></dl>
+          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="u in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
           <form class="flex gap-1.5" @submit.prevent="saveCode">
             <UInput v-model="codeInput" placeholder="품번 직접 입력 (비우면 제목에서 자동)" class="flex-1" />
             <UButton type="submit" size="sm" variant="soft" :loading="saving.has(detail.id)">저장</UButton>

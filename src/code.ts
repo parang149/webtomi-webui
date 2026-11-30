@@ -37,13 +37,23 @@ export function codeFields(title: string, manual: string) {
 }
 
 type Stat = { count?: number; last?: string; savepath?: string; slot?: string; torrents?: string[] } | undefined
-type DetailItem = { url: string; urls?: string[]; code?: string | null; status: string; deletedAt: number | null; tags?: string[]; note?: string
+type DetailItem = { fc2?: Fc2Info | null; url: string; urls?: string[]; code?: string | null; status: string; deletedAt: number | null; tags?: string[]; note?: string
   createdAt?: number; completedAt?: number | null; lastViewedAt?: number | null; supjav?: { date?: string | null }; nyaa?: Record<string, Stat> | null }
 const when = (v?: number | string | null) => (v ? new Date(v).toLocaleString() : '')
 const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)}` : '')
 /** TAPS 상세 보기 줄 [이름, 값] — 확장 상세 보기와 같은 순서, 빈 값은 뺌 */
 // nyaa 토렌트 번호(sukebei-123 / nyaa-123) → 토렌트 페이지 주소
 export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
+// FC2DB 정보(확장이 fc2db.net에서 수집, firefox-extension/docs/fc2db-plan.md)
+export type Fc2Info = { missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null }
+export const thumbOf = (i: { supjav?: { thumb?: string | null }; fc2?: Fc2Info | null }) => i.supjav?.thumb || i.fc2?.thumb || ''
+function fc2Rows(f?: Fc2Info | null): [string, string][] {
+  if (!f) return []
+  if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음)']]
+  if (f.missing) return [['FC2DB', '정보 없음']]
+  return [['정보 출처', f.source === 'fc2' ? 'FC2' : f.filledFrom === 'fc2' ? 'FC2DB + FC2(빈 칸)' : 'FC2DB'], ['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map(a => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: { code: string; sites: string[] }[], x) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map(x => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')]]
+}
+export const LINK_ROWS = ['nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 export function detailRows(i: DetailItem): [string, string][] {
   const st = i.deletedAt !== null ? '휴지통' : ({ unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>)[i.status] || i.status
   const n = i.nyaa || {}
@@ -54,5 +64,7 @@ export function detailRows(i: DetailItem): [string, string][] {
     ['마지막 확인', when(i.lastViewedAt)], ['휴지통 날짜', when(i.deletedAt)],
     ['nyaa 열람', stat(n.viewed)], ['nyaa 검색', stat(n.searched)], ['nyaa 다운로드', stat(n.downloaded)], ['저장 경로', [n.downloaded?.slot, n.downloaded?.savepath].filter(Boolean).join(' · ')], ['nyaa 주소', (n.downloaded?.torrents || []).map(torrentUrl).filter(Boolean).join('\n')],
   ]
-  return rows.filter(r => r[1])
+  const key = (i as { codeKey?: string | null }).codeKey || ''
+  const links: [string, string][] = /^\d{6,10}$/.test(key) ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
+  return [...rows, ...fc2Rows(i.fc2), ...links].filter(r => r[1])
 }
