@@ -3,16 +3,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
 import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS } from './code'
+import ItemEditor from './ItemEditor.vue'
+import FacetBar, { emptyFacet, facetOf, facetOk, type Facet } from './FacetBar.vue'
 
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
 const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }]
-const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }]
+const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
 const items = ref<VaultItem[]>([])
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
-const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold'>('all')
+const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold' | 'files' | 'nofiles'>('all')
 const sort = ref(['newest', 'order', 'recent'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
 const search = ref('')
 const page = ref(1)
@@ -26,11 +28,13 @@ watch(sort, v => localStorage.setItem('taps-sort', v))
 const domain = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 const isSupjav = (i: VaultItem) => i.tags?.includes('supjav') || i.url.startsWith('https://supjav.com/')
 // nyaa로 받은 품번은 기록 전용이어도 표시(완료), 열람·검색만 한 기록 전용은 숨김
-const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count
+// 받음 = nyaa 다운로드 기록 또는 서버에 파일 있음(FC2 스캔)
+const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count || !!i.files?.count
 const listable = (_i: VaultItem) => true // 기록 전용도 표시(완료 상태)
 const SOURCE_TEST: Record<string, (i: VaultItem) => boolean> = {
   supjav: i => isSupjav(i), nocode: i => !i.codeKey, download: got, notdownload: i => !got(i),
   fc2db: i => !!i.fc2 && !i.fc2.hold, nofc2db: i => /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2, fc2hold: i => !!i.fc2?.hold,
+  files: i => !!i.files?.count, nofiles: i => !!i.nyaa?.downloaded?.count && !i.files?.count,
 }
 const inSource = (i: VaultItem, src: string) => src === 'all' || (SOURCE_TEST[src] ? SOURCE_TEST[src](i) : true)
 const counts = computed(() => {
@@ -69,8 +73,10 @@ const gotOk = (i: VaultItem) => { const g = gotShown.value ? gotSel.value : 'all
 // 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
 const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
 const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
+const facet = ref<Facet>(emptyFacet())
+const facetList = computed(() => inTab.value.filter(gotOk).map(i => facetOf(i.fc2)))
 const visible = computed(() => {
-  const list = inTab.value.filter(gotOk)
+  const list = inTab.value.filter(gotOk).filter(i => facetOk(facetOf(i.fc2), facet.value))
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
     newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
     domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => a.title.localeCompare(b.title),
@@ -80,7 +86,7 @@ const visible = computed(() => {
 })
 const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / PER_PAGE)))
 const shown = computed(() => visible.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE))
-watch([view, source, sort, search, gotSel], () => { page.value = 1; selecting.value = false; selected.value = new Set() })
+watch([view, source, sort, search, gotSel, facet], () => { page.value = 1; selecting.value = false; selected.value = new Set() })
 watch(pages, n => { if (page.value > n) page.value = n })
 
 let loading: Promise<void> | null = null, again = false
@@ -141,6 +147,19 @@ function searchFor(name: string) { detail.value = null; view.value = 'all'; sour
 const codeInput = ref('')
 const detailOpen = computed({ get: () => !!detail.value, set: v => { if (!v) detail.value = null } })
 const showDetail = (item: VaultItem) => { detail.value = item; codeInput.value = item.codeManual || '' }
+const editorOpen = ref(false)
+// 편집 창 저장: 제목·품번이 바뀌면 품번 칸을 확장과 같은 규칙으로 계산해 함께 보냄
+async function saveItem(fields: Record<string, any>) {
+  const item = detail.value
+  if (!item) return
+  if (!Object.keys(fields).length) { editorOpen.value = false; return }
+  const out: Record<string, any> = { ...fields }
+  delete out.codeManual
+  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || ''))
+  if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
+  if (fields.status === 'done' && item.status !== 'done') out.completedAt = Date.now()
+  if (await change(item, out as Fields)) { editorOpen.value = false; detail.value = items.value.find(i => i.id === item.id) || null }
+}
 async function saveCode() {
   const item = detail.value
   if (!item) return
@@ -171,7 +190,7 @@ function menu(item: VaultItem) {
      { label: '메모 / 태그', icon: 'i-lucide-pencil', onSelect: () => showEdit(item) }],
     [{ label: '휴지통으로', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => act(item, 'delete') }]]
 }
-const sub = (i: VaultItem) => [STATUS[i.status], domain(i.url), i.supjav?.date, i.note ? '메모' : '', i.nyaa?.downloaded?.count ? '받음' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
+const sub = (i: VaultItem) => [STATUS[i.status], domain(i.url), i.supjav?.date, i.note ? '메모' : '', got(i) ? '받음' : '', i.files?.count ? '파일' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
 
 let events: EventSource | null = null
 onMounted(() => {
@@ -199,6 +218,7 @@ onBeforeUnmount(() => events?.close())
       <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
       <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="refresh" />
     </div>
+    <FacetBar v-model="facet" :list="facetList" storage-key="taps-facet" />
 
     <div class="flex flex-wrap items-center gap-1.5">
       <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; selected = new Set()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
@@ -234,7 +254,7 @@ onBeforeUnmount(() => events?.close())
         </button>
         <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
           <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
-          <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.nyaa?.downloaded?.count"> · 받음<template v-if="item.nyaa.downloaded.slot"> · {{ item.nyaa.downloaded.slot }}</template></template></span>
+          <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.files?.count"> · 파일</template><template v-if="item.nyaa?.downloaded?.count"> · 받음<template v-if="item.nyaa.downloaded.slot"> · {{ item.nyaa.downloaded.slot }}</template></template></span>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="saving.has(item.id)" />
           </UDropdownMenu>
@@ -265,13 +285,11 @@ onBeforeUnmount(() => events?.close())
           <img v-if="thumbOf(detail)" :src="thumbOf(detail)" alt="" referrerpolicy="no-referrer" />
           <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener">{{ detail.url }}</a>
           <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="u in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
-          <form class="flex gap-1.5" @submit.prevent="saveCode">
-            <UInput v-model="codeInput" placeholder="품번 직접 입력 (비우면 제목에서 자동)" class="flex-1" />
-            <UButton type="submit" size="sm" variant="soft" :loading="saving.has(detail.id)">저장</UButton>
-          </form>
+          <UButton icon="i-lucide-pencil" variant="soft" class="self-start" @click="editorOpen = true">편집</UButton>
         </div>
       </template>
     </UModal>
+    <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" @save="saveItem" />
     <UModal v-model:open="editOpen" title="메모 / 태그" :description="editing?.title || '(제목 없음)'">
       <template #body>
         <form class="flex flex-col gap-3" @submit.prevent="saveEdit">

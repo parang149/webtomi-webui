@@ -8,7 +8,7 @@ const WEBUI_API = 10
 const webuiManifest = { name: 'webui-manifest', generateBundle() { this.emitFile({ type: 'asset', fileName: 'webui.json', source: JSON.stringify({ version, api: WEBUI_API }) }) } }
 
 export default defineConfig({
-  plugins: [vue(), webuiManifest, ui({
+  plugins: [vue({ template: { compilerOptions: { isCustomElement: tag => tag.startsWith('video-') || tag.startsWith('media-') } } }), webuiManifest, ui({
     router: false,
     colorMode: false,
     autoImport: { dts: 'src/auto-imports.d.ts' },

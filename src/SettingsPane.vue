@@ -6,6 +6,7 @@ import { trackLibraryTask } from './organize-job'
 import { computed, onMounted, ref } from 'vue'
 import MaintenancePane from './MaintenancePane.vue'
 import ToonOrigins from './ToonOrigins.vue'
+import Fc2Folders from './Fc2Folders.vue'
 
 const props = defineProps<{ section: 'download' | 'library' | 'cache' | 'network' }>()
 const emit = defineEmits<{ libraryChanged: []; organize: [string, boolean, number] }>()
@@ -261,6 +262,7 @@ onMounted(() => run(load))
         </section>
         <UButton variant="ghost" color="neutral" v-if="settings.preferences[target.key] && folderTarget !== target.key" type="button" class="secondary-button" :disabled="busy" @click="settings.preferences[target.key] = ''">기본값 사용</UButton>
       </section>
+      <Fc2Folders />
     </template>
     <template v-else-if="cacheConfig">
       <div class="cache-sources" role="group" aria-label="온라인 읽기 캐시 출처">
