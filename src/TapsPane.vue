@@ -28,7 +28,11 @@ const isSupjav = (i: VaultItem) => i.tags?.includes('supjav') || i.url.startsWit
 // nyaa로 받은 품번은 기록 전용이어도 표시(완료), 열람·검색만 한 기록 전용은 숨김
 const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count
 const listable = (_i: VaultItem) => true // 기록 전용도 표시(완료 상태)
-const listed = computed(() => items.value.filter(i => listable(i) && (source.value === 'all' || (source.value === 'download' ? got(i) : source.value === 'notdownload' ? !got(i) : source.value === 'fc2db' ? !!i.fc2 && !i.fc2.hold : source.value === 'fc2hold' ? !!i.fc2?.hold : source.value === 'nofc2db' ? /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2 : source.value === 'nocode' ? !i.codeKey : isSupjav(i)))))
+const SOURCE_TEST: Record<string, (i: VaultItem) => boolean> = {
+  supjav: i => isSupjav(i), nocode: i => !i.codeKey, download: got, notdownload: i => !got(i),
+  fc2db: i => !!i.fc2 && !i.fc2.hold, nofc2db: i => /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2, fc2hold: i => !!i.fc2?.hold,
+}
+const inSource = (i: VaultItem, src: string) => src === 'all' || (SOURCE_TEST[src] ? SOURCE_TEST[src](i) : true)
 const counts = computed(() => {
   const c = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 }
   for (const i of items.value) {
@@ -46,16 +50,27 @@ const tabs = computed(() => [
 const gotSel = ref<'all' | 'download' | 'notdownload'>('all')
 const gotShown = computed(() => view.value === 'done' || view.value === 'all')
 const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: `${label} ${gotCounts.value[value as 'all']}` })))
-const inTab = computed(() => {
+// 출처를 뺀 조건(상태 탭·검색)
+const preTab = computed(() => {
   const q = search.value.trim().toLocaleLowerCase()
-  return listed.value
+  return items.value.filter(listable)
     .filter(i => view.value === 'trash' ? i.deletedAt !== null : i.deletedAt === null && (view.value === 'all' || (view.value === 'active' ? i.status !== 'done' : i.status === view.value)))
-    .filter(i => !q || `${i.title}\n${i.url}\n${i.note}\n${i.code || ''}\n${i.fc2?.seller?.name || ''}\n${(i.fc2?.actors || []).map(x => x.name).join(' ')}\n${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}\n${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q))
+    .filter(i => !q || `${i.title}
+${i.url}
+${i.note}
+${i.code || ''}
+${i.fc2?.seller?.name || ''}
+${(i.fc2?.actors || []).map(x => x.name).join(' ')}
+${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}
+${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q))
 })
+const inTab = computed(() => preTab.value.filter(i => inSource(i, source.value)))
+const gotOk = (i: VaultItem) => { const g = gotShown.value ? gotSel.value : 'all'; return g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true }
+// 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
+const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
 const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
 const visible = computed(() => {
-  const g = gotShown.value ? gotSel.value : 'all'
-  const list = inTab.value.filter(i => g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true)
+  const list = inTab.value.filter(gotOk)
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
     newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
     domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => a.title.localeCompare(b.title),
@@ -178,13 +193,16 @@ onBeforeUnmount(() => events?.close())
     <UTabs v-if="gotShown" v-model="gotSel" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
     <div class="flex flex-wrap gap-1.5">
       <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500" />
-      <USelect v-model="source" size="md" :items="SOURCES" class="w-32" aria-label="출처" />
+      <USelect v-model="source" size="md" :items="sourceItems" class="w-32" aria-label="출처">
+        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+      </USelect>
       <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
       <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="refresh" />
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5">
       <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; selected = new Set()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
+      <span v-if="!selecting" class="text-sm text-muted">{{ visible.length.toLocaleString() }}개</span>
       <template v-if="selecting">
         <UCheckbox v-model="allOnPage" label="이 쪽 전체" />
         <template v-if="view !== 'trash'">
