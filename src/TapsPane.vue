@@ -4,18 +4,21 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
 import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS } from './code'
 import ItemEditor from './ItemEditor.vue'
+import StarRating from './StarRating.vue'
+import FilterFold from './FilterFold.vue'
+import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
 import FacetBar, { emptyFacet, facetOf, facetOk, type Facet } from './FacetBar.vue'
 
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
-const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }]
+const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }, { label: '별점순', value: 'rating' }]
 const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
 const items = ref<VaultItem[]>([])
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
 const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold' | 'files' | 'nofiles'>('all')
-const sort = ref(['newest', 'order', 'recent'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
+const sort = ref(['newest', 'order', 'recent', 'rating'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
 const search = ref('')
 const page = ref(1)
 const busy = ref(false)
@@ -74,13 +77,20 @@ const gotOk = (i: VaultItem) => { const g = gotShown.value ? gotSel.value : 'all
 const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
 const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
 const facet = ref<Facet>(emptyFacet())
-const facetList = computed(() => inTab.value.filter(gotOk).map(i => facetOf(i.fc2)))
+const fcOf = (i: any) => facetOf(i.fc2, i.meta, /^\d{6,10}$/.test(i.codeKey || ''))
+const facetList = computed(() => inTab.value.filter(gotOk).map(fcOf))
+// 최저 별점(docs/rating-filter-plan.md)
+const minRating = ref(loadMin('taps-min-rating'))
+watch(minRating, v => { localStorage.setItem('taps-min-rating', v); page.value = 1 })
+const minRatingItems = computed(() => { const r = inTab.value.filter(gotOk).filter(i => facetOk(fcOf(i), facet.value)); return MIN_RATINGS.map(o => ({ ...o, suffix: r.filter(i => ratingOk(i.rating, o.value)).length.toLocaleString() })) })
+const activeFilters = computed(() => [source.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
 const visible = computed(() => {
-  const list = inTab.value.filter(gotOk).filter(i => facetOk(facetOf(i.fc2), facet.value))
+  const list = inTab.value.filter(gotOk).filter(i => facetOk(fcOf(i), facet.value) && ratingOk(i.rating, minRating.value))
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
     newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
     domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => a.title.localeCompare(b.title),
     recent: (a, b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0),
+    rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || newestCompare(a, b),
   }
   return list.sort((a, b) => (by[sort.value] || by.newest)(a, b) || b.id.localeCompare(a.id))
 })
@@ -108,6 +118,17 @@ async function change(item: VaultItem, fields: Fields) {
     return true
   } catch (e) { error.value = `바꾸지 못했습니다. ${e instanceof Error ? e.message : e}`; return false }
   finally { const s = new Set(saving.value); s.delete(item.id); saving.value = s }
+}
+// 별점: 바로 저장(화면 먼저 바꾸고 실패하면 되돌림)
+async function rate(item: VaultItem, v: number | null) {
+  const put = (r: number | null) => {
+    items.value = items.value.map(i => i.id === item.id ? { ...i, rating: r } : i)
+    if (detail.value?.id === item.id) detail.value = { ...detail.value, rating: r }
+  }
+  const old = item.rating ?? null
+  put(v)
+  try { await editTaps(item.id, { rating: v }) }
+  catch (e) { put(old); error.value = `별점을 저장하지 못했습니다. ${e instanceof Error ? e.message : e}` }
 }
 const ACTIONS: Record<string, Fields> = {
   done: { status: 'done', completedAt: Date.now() }, unread: { status: 'unread', completedAt: null },
@@ -155,7 +176,7 @@ async function saveItem(fields: Record<string, any>) {
   if (!Object.keys(fields).length) { editorOpen.value = false; return }
   const out: Record<string, any> = { ...fields }
   delete out.codeManual
-  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || ''))
+  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || '', item.url))
   if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
   if (fields.status === 'done' && item.status !== 'done') out.completedAt = Date.now()
   if (await change(item, out as Fields)) { editorOpen.value = false; detail.value = items.value.find(i => i.id === item.id) || null }
@@ -163,7 +184,7 @@ async function saveItem(fields: Record<string, any>) {
 async function saveCode() {
   const item = detail.value
   if (!item) return
-  await change(item, codeFields(item.title, codeInput.value))
+  await change(item, codeFields(item.title, codeInput.value, item.url))
   detail.value = items.value.find(i => i.id === item.id) || null // 다른 항목에 합쳐졌으면 닫음(목록은 SSE로 갱신)
 }
 
@@ -190,7 +211,7 @@ function menu(item: VaultItem) {
      { label: '메모 / 태그', icon: 'i-lucide-pencil', onSelect: () => showEdit(item) }],
     [{ label: '휴지통으로', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => act(item, 'delete') }]]
 }
-const sub = (i: VaultItem) => [STATUS[i.status], domain(i.url), i.supjav?.date, i.note ? '메모' : '', got(i) ? '받음' : '', i.files?.count ? '파일' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
+const sub = (i: VaultItem) => [STATUS[i.status], i.rating != null ? `★${i.rating}` : '', domain(i.url), i.supjav?.date, i.note ? '메모' : '', got(i) ? '받음' : '', i.files?.count ? '파일' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
 
 let events: EventSource | null = null
 onMounted(() => {
@@ -212,13 +233,20 @@ onBeforeUnmount(() => events?.close())
     <UTabs v-if="gotShown" v-model="gotSel" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
     <div class="flex flex-wrap gap-1.5">
       <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500" />
-      <USelect v-model="source" size="md" :items="sourceItems" class="w-32" aria-label="출처">
-        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
-      </USelect>
-      <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
       <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="refresh" />
     </div>
-    <FacetBar v-model="facet" :list="facetList" storage-key="taps-facet" />
+    <FilterFold storage-key="taps-filter-open" :active="activeFilters">
+      <div class="flex flex-wrap gap-1.5">
+        <USelect v-model="source" size="md" :items="sourceItems" class="w-32" aria-label="출처">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+        </USelect>
+        <USelect v-model="minRating" size="md" :items="minRatingItems" class="w-32" aria-label="최저 별점">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+        </USelect>
+        <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
+      </div>
+      <FacetBar v-model="facet" :list="facetList" storage-key="taps-facet" />
+    </FilterFold>
 
     <div class="flex flex-wrap items-center gap-1.5">
       <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; selected = new Set()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
@@ -251,6 +279,7 @@ onBeforeUnmount(() => events?.close())
           <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
           <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
           <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ item.title || '(제목 없음)' }}</span>
+          <span v-if="item.rating != null" class="pointer-events-none absolute top-0 left-0 flex aspect-[320/216] w-full items-end p-1.5"><span class="rounded-md bg-black/65 px-1.5 text-xs font-semibold text-[#f5b301] tabular-nums">★{{ item.rating }}</span></span>
         </button>
         <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
           <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
@@ -279,11 +308,12 @@ onBeforeUnmount(() => events?.close())
       <UPagination v-model:page="page" :total="visible.length" :items-per-page="PER_PAGE" :sibling-count="1" size="sm" show-edges />
     </div>
 
-    <UModal v-model:open="detailOpen" title="상세 정보" :description="detail?.title || '(제목 없음)'">
+    <UModal v-model:open="detailOpen" title="상세 정보" :ui="{ description: 'pe-10' }" :description="detail?.title || '(제목 없음)'">
       <template #body>
         <div v-if="detail" class="taps-detail">
           <img v-if="thumbOf(detail)" :src="thumbOf(detail)" alt="" referrerpolicy="no-referrer" />
           <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener">{{ detail.url }}</a>
+          <StarRating :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" />
           <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="u in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
           <UButton icon="i-lucide-pencil" variant="soft" class="self-start" @click="editorOpen = true">편집</UButton>
         </div>

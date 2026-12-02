@@ -1,21 +1,45 @@
 <script lang="ts">
-// 태그·판매자·출연자 필터(라이브러리 FC2·TAPS 공용). 태그·출연자는 고른 것 모두 가진 것(AND), 판매자는 고른 것 중 하나(OR).
-export type Facet = { tags: string[]; sellers: string[]; actors: string[] }
-export type FacetEntry = { tags: string[]; seller: string | null; actors: string[] }
-export const emptyFacet = (): Facet => ({ tags: [], sellers: [], actors: [] })
+// 태그·출연자·레이블·판매자 필터(라이브러리 FC2·TAPS 공용). 태그·출연자는 고른 것 모두 가진 것(AND), 레이블·판매자는 고른 것 중 하나(OR).
+export type Facet = { tags: string[]; sellers: string[]; actors: string[]; labels: string[] }
+export type FacetEntry = { tags: string[]; seller: string | null; actors: string[]; label: string | null }
+/** 즐겨찾기(라이브러리 FC2): kind tag·actor·seller·label → 필터 칸 */
+export type Favorite = { kind: 'tag' | 'actor' | 'seller' | 'label'; name: string }
+export const FAV_KEY = { tag: 'tags', actor: 'actors', seller: 'sellers', label: 'labels' } as const
+export const favHit = (e: FacetEntry, f: Favorite) => f.kind === 'tag' ? e.tags.includes(f.name) : f.kind === 'actor' ? e.actors.includes(f.name) : f.kind === 'seller' ? e.seller === f.name : e.label === f.name
+export const emptyFacet = (): Facet => ({ tags: [], sellers: [], actors: [], labels: [] })
 export function facetOk(e: FacetEntry, s: Facet) {
   return s.tags.every(t => e.tags.includes(t)) && s.actors.every(a => e.actors.includes(a)) && (!s.sellers.length || (!!e.seller && s.sellers.includes(e.seller)))
+    && (!s.labels?.length || (!!e.label && s.labels.includes(e.label)))
 }
-/** fc2 정보 → 필터 칸(보류·없음은 빈 칸) */
-export function facetOf(fc2: { hold?: boolean; tags?: string[]; seller?: { name: string } | null; actors?: { name: string }[] } | null | undefined): FacetEntry {
-  if (!fc2 || fc2.hold) return { tags: [], seller: null, actors: [] }
-  return { tags: fc2.tags || [], seller: fc2.seller?.name || null, actors: (fc2.actors || []).map(a => a.name) }
+type Fc2Like = { hold?: boolean; tags?: string[]; seller?: { name: string } | null; actors?: { name: string }[] } | null | undefined
+type MetaLike = { missing?: boolean; genres?: string[]; actors?: string[]; label?: string | null } | null | undefined
+/** fc2·작품 정보(meta) → 필터 칸. 레이블: FC2 품번이면 'FC2', 아니면 meta.label(docs/av-meta-plan.md) */
+export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false): FacetEntry {
+  const f = fc2 && !fc2.hold ? fc2 : null
+  const m = meta && !meta.missing ? meta : null
+  return {
+    tags: [...new Set([...(f?.tags || []), ...(m?.genres || [])])],
+    seller: f?.seller?.name || null,
+    actors: [...new Set([...(f?.actors || []).map(a => a.name), ...(m?.actors || [])])],
+    label: isFc2 ? 'FC2' : m?.label || null,
+  }
 }
 </script>
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-const props = defineProps<{ list: FacetEntry[]; storageKey: string }>()
+const props = defineProps<{ list: FacetEntry[]; storageKey: string; favorites?: Favorite[] }>()
+// 즐겨찾기 칩: 누르면 그 조건을 필터에 넣고 빼기
+const favOn = (f: Favorite) => sel.value[FAV_KEY[f.kind]].includes(f.name)
+function favToggle(f: Favorite) {
+  const k = FAV_KEY[f.kind], cur = sel.value[k]
+  sel.value = { ...sel.value, [k]: cur.includes(f.name) ? cur.filter(x => x !== f.name) : [...cur, f.name] }
+}
+const favCount = (f: Favorite) => props.list.filter(e => favHit(e, f)).length
+// 필터로 고른 이름 옆 ♡ → 즐겨찾기(이미 즐겨찾기면 안 보임)
+const emit = defineEmits<{ fav: [kind: Favorite['kind'], name: string, on: boolean] }>()
+const isFav = (kind: Favorite['kind'], name: string) => !!props.favorites?.some(f => f.kind === kind && f.name === name)
+const picked = computed(() => [...sel.value.labels.map(n => ['label', n] as const), ...sel.value.sellers.map(n => ['seller', n] as const), ...sel.value.actors.map(n => ['actor', n] as const)])
 const sel = defineModel<Facet>({ required: true })
 
 // 저장된 선택 불러오기·저장
@@ -24,11 +48,11 @@ watch(sel, v => localStorage.setItem(props.storageKey, JSON.stringify(v)), { dee
 
 // 개수: 지금 고른 조건을 만족하는 것 중에서 셈(더 고르면 남는 개수)
 const counted = computed(() => {
-  const m = { tags: new Map<string, number>(), sellers: new Map<string, number>(), actors: new Map<string, number>() }
+  const m = { tags: new Map<string, number>(), sellers: new Map<string, number>(), actors: new Map<string, number>(), labels: new Map<string, number>() }
   const add = (map: Map<string, number>, k: string) => map.set(k, (map.get(k) || 0) + 1)
   for (const e of props.list) {
     if (!facetOk(e, sel.value)) continue
-    new Set(e.tags).forEach(t => add(m.tags, t)); new Set(e.actors).forEach(a => add(m.actors, a)); if (e.seller) add(m.sellers, e.seller)
+    new Set(e.tags).forEach(t => add(m.tags, t)); new Set(e.actors).forEach(a => add(m.actors, a)); if (e.seller) add(m.sellers, e.seller); if (e.label) add(m.labels, e.label)
   }
   return m
 })
@@ -41,8 +65,9 @@ const items = (key: keyof Facet) => {
 const tagItems = computed(() => items('tags'))
 const sellerItems = computed(() => items('sellers'))
 const actorItems = computed(() => items('actors'))
+const labelItems = computed(() => items('labels'))
 const top = computed(() => tagItems.value.slice(0, 15))
-const any = computed(() => sel.value.tags.length + sel.value.sellers.length + sel.value.actors.length > 0)
+const any = computed(() => sel.value.tags.length + sel.value.sellers.length + sel.value.actors.length + sel.value.labels.length > 0)
 const toggle = (t: string) => { const s = sel.value.tags; sel.value = { ...sel.value, tags: s.includes(t) ? s.filter(x => x !== t) : [...s, t] } }
 </script>
 
@@ -57,16 +82,35 @@ const toggle = (t: string) => { const s = sel.value.tags; sel.value = { ...sel.v
         <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         <template #default>{{ sel.actors.length ? `출연자 ${sel.actors.length}명` : '출연자' }}</template>
       </USelectMenu>
+      <USelectMenu v-if="labelItems.length" v-model="sel.labels" :items="labelItems" value-key="value" multiple placeholder="레이블" class="w-40" aria-label="레이블 필터">
+        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+        <template #default>{{ sel.labels.length ? `레이블 ${sel.labels.length}개` : '레이블' }}</template>
+      </USelectMenu>
       <USelectMenu v-model="sel.sellers" :items="sellerItems" value-key="value" multiple placeholder="판매자" class="w-40" aria-label="판매자 필터">
         <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         <template #default>{{ sel.sellers.length ? `판매자 ${sel.sellers.length}명` : '판매자' }}</template>
       </USelectMenu>
       <UButton v-if="any" size="sm" variant="ghost" color="neutral" icon="i-lucide-x" @click="sel = emptyFacet()">필터 해제</UButton>
     </div>
+    <div v-if="favorites?.length" class="facet-chips" aria-label="즐겨찾기">
+      <span v-for="f in favorites" :key="f.kind + f.name" class="chip-pair">
+        <UButton size="xs" :variant="favOn(f) ? 'solid' : 'soft'" :color="favOn(f) ? 'primary' : 'error'" @click="favToggle(f)">♥ {{ f.name }} <span class="opacity-70 tabular-nums">{{ favCount(f) }}</span></UButton>
+        <button type="button" class="chip-heart" :aria-label="`${f.name} 즐겨찾기 해제`" title="즐겨찾기 해제" @click="emit('fav', f.kind, f.name, false)">×</button>
+      </span>
+    </div>
     <div v-if="top.length || any" class="facet-chips">
-      <UButton v-for="v in [...sel.sellers, ...sel.actors]" :key="'s' + v" size="xs" icon="i-lucide-x" @click="sel = { ...sel, sellers: sel.sellers.filter(x => x !== v), actors: sel.actors.filter(x => x !== v) }">{{ v }}</UButton>
-      <UButton v-for="v in sel.tags.filter(t => !top.some(x => x.value === t))" :key="'t' + v" size="xs" icon="i-lucide-x" @click="toggle(v)">{{ v }}</UButton>
-      <UButton v-for="t in top" :key="t.value" size="xs" :variant="sel.tags.includes(t.value) ? 'solid' : 'soft'" :color="sel.tags.includes(t.value) ? 'primary' : 'neutral'" @click="toggle(t.value)">{{ t.label }} <span class="opacity-70 tabular-nums">{{ t.suffix }}</span></UButton>
+      <span v-for="[k, v] in picked" :key="'s' + k + v" class="chip-pair">
+        <UButton size="xs" icon="i-lucide-x" @click="sel = { ...sel, labels: sel.labels.filter(x => x !== v), sellers: sel.sellers.filter(x => x !== v), actors: sel.actors.filter(x => x !== v) }">{{ v }}</UButton>
+        <button v-if="favorites && !isFav(k, v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', k, v, true)">♡</button>
+      </span>
+      <span v-for="v in sel.tags.filter(t => !top.some(x => x.value === t))" :key="'t' + v" class="chip-pair">
+        <UButton size="xs" icon="i-lucide-x" @click="toggle(v)">{{ v }}</UButton>
+        <button v-if="favorites && !isFav('tag', v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', 'tag', v, true)">♡</button>
+      </span>
+      <span v-for="t in top" :key="t.value" class="chip-pair">
+        <UButton size="xs" :variant="sel.tags.includes(t.value) ? 'solid' : 'soft'" :color="sel.tags.includes(t.value) ? 'primary' : 'neutral'" @click="toggle(t.value)">{{ t.label }} <span class="opacity-70 tabular-nums">{{ t.suffix }}</span></UButton>
+        <button v-if="favorites && sel.tags.includes(t.value) && !isFav('tag', t.value)" type="button" class="chip-heart" :aria-label="`${t.value} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', 'tag', t.value, true)">♡</button>
+      </span>
     </div>
   </div>
 </template>
@@ -75,4 +119,6 @@ const toggle = (t: string) => { const s = sel.value.tags; sel.value = { ...sel.v
 .facet-bar{display:grid;gap:6px}
 .facet-selects{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .facet-chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip-pair{display:inline-flex;align-items:center}
+.chip-heart{color:#f43f5e;padding:0 4px;font-size:.95rem;line-height:1;cursor:pointer}
 </style>

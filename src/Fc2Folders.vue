@@ -1,9 +1,12 @@
 <script setup lang="ts">
 // FC2 영상 폴더(docs/fc2-files-plan.md 1단계): 서버가 읽기만 하는 폴더 목록·폴더 선택 창·스캔 결과
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { editTaps } from './vault-client'
+import MetaTubeSettings from './MetaTubeSettings.vue'
+const toast = useToast()
 
 type Root = { id?: number; name: string; path: string; enabled: boolean; scannedAt?: number | null; files?: number; coded?: number; noCode?: number; size?: number; gone?: number; readonly?: boolean | null }
-type Scan = { probed: number; probe_total: number; running: boolean; created?: number; root: string | null; files: number; finished_at: number | null; errors: string[] }
+type Scan = { orphans?: { id: string; code: string | null; title: string | null }[]; probed: number; probe_total: number; running: boolean; created?: number; root: string | null; files: number; finished_at: number | null; errors: string[] }
 type Dirs = { path: string; parent: string | null; dirs: { name: string; path: string }[]; readonly: boolean | null }
 
 const roots = ref<Root[]>([])
@@ -79,6 +82,19 @@ function choose() {
   roots.value[picker.value.index].path = picker.value.dirs.path
   picker.value = undefined
 }
+
+// 잘못 만든 기록 → 휴지통(되살리기 가능)
+const trashing = ref(false)
+async function trashOrphans() {
+  const list = scan.value?.orphans || []
+  if (!list.length || !confirm(`잘못 만든 기록 ${list.length}개를 휴지통으로 옮길까요? 휴지통에서 되살릴 수 있습니다.`)) return
+  trashing.value = true
+  let failed = 0
+  for (const o of list) { try { await editTaps(o.id, { deletedAt: Date.now() }) } catch { failed++ } }
+  trashing.value = false
+  if (scan.value) scan.value.orphans = []
+  toast.add({ title: failed ? `휴지통으로 옮김 (실패 ${failed}개)` : '휴지통으로 옮겼습니다', color: failed ? 'warning' : 'success' })
+}
 </script>
 
 <template>
@@ -111,12 +127,18 @@ function choose() {
     <p v-if="scan?.running" role="status" class="auth-help">스캔 중 · {{ scan.root }} · 영상 {{ scan.files.toLocaleString() }}개 읽음<template v-if="scan.probe_total"> · 코덱 {{ scan.probed.toLocaleString() }}/{{ scan.probe_total.toLocaleString() }}</template></p>
     <template v-else-if="scan?.finished_at">
       <p class="auth-help">스캔 끝 {{ when(scan.finished_at) }} · 품번 {{ codes.toLocaleString() }}개<template v-if="scan.created"> · 보관함 새로 등록 {{ scan.created.toLocaleString() }}개(확장 FC2 정보 수집 대상)</template></p>
+      <div v-if="scan.orphans?.length" class="orphans">
+        <p class="auth-help">잘못 만든 기록 {{ scan.orphans.length.toLocaleString() }}개: 스캔이 만든 기록 전용 항목인데 지금은 파일이 없고 손댄 흔적(nyaa 기록·주소·메모·태그·편집)도 없습니다. 품번 규칙이 바뀌어 다른 품번으로 옮겨 간 경우가 대부분입니다.</p>
+        <details><summary>목록</summary><ul><li v-for="o in scan.orphans" :key="o.id">{{ o.code }}<template v-if="o.title && o.title !== o.code"> · {{ o.title }}</template></li></ul></details>
+        <UButton size="sm" color="warning" variant="soft" icon="i-lucide-trash-2" :loading="trashing" @click="trashOrphans">휴지통으로 옮기기</UButton>
+      </div>
       <ul v-if="scan.errors.length" class="scan-errors"><li v-for="e in scan.errors" :key="e">{{ e }}</li></ul>
     </template>
     <details v-if="noCode.length" class="no-code">
       <summary>품번을 못 찾은 파일 {{ noCode.length >= 500 ? '500개 이상' : noCode.length + '개' }}</summary>
       <ul><li v-for="f in noCode" :key="f.root + f.path"><span class="root-name">{{ f.root }}</span> {{ f.path }}</li></ul>
     </details>
+    <MetaTubeSettings />
 
     <UModal :open="!!picker" title="서버 폴더 선택" description="서버(컨테이너)가 보는 폴더입니다. 폴더 이름만 읽습니다." @update:open="v => { if (!v) picker = undefined }">
       <template #body>

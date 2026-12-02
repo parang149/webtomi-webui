@@ -166,13 +166,20 @@ function clearCoverCache() {
     message.value = '표지를 비웠습니다.'
   })
 }
-function browse(path = '', dataRoot = browseDataRoot.value) {
-  void run(async () => {
-    const response = await fetch(`/api/settings/library-folders?${new URLSearchParams({ path, data_root: String(dataRoot) })}`)
-    if (!response.ok) throw new Error('폴더를 열지 못했습니다.')
+// 폴더 선택 창(FC2 영상 폴더 선택과 같은 모양). 범위는 라이브러리 루트(캐시는 데이터 폴더도) 안만
+const pickerInput = ref('')
+const pickerError = ref('')
+const pickerLoading = ref(false)
+async function browse(path = '', dataRoot = browseDataRoot.value) {
+  pickerLoading.value = true; pickerError.value = ''
+  try {
+    const response = await fetch(`/api/settings/library-folders?${new URLSearchParams({ path: path.split('\\').join('/').replace(/^\/+|\/+$/g, ''), data_root: String(dataRoot) })}`)
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || '폴더를 열지 못했습니다.')
     folders.value = await response.json()
     browseDataRoot.value = dataRoot
-  })
+    pickerInput.value = folders.value!.path
+  } catch (e) { pickerError.value = e instanceof Error ? e.message : '폴더를 열지 못했습니다.' }
+  finally { pickerLoading.value = false }
 }
 function closeFolderBrowser() {
   folders.value = undefined
@@ -236,32 +243,40 @@ onMounted(() => run(load))
             <small>선택한 서버 폴더</small>
             <strong>{{ selectedFolder(settings, target.key) }}</strong>
           </div>
-          <UButton variant="ghost" color="neutral" type="button" class="secondary-button" :aria-expanded="folderTarget === target.key" :aria-label="target.label + (folderTarget === target.key ? ' 탐색 닫기' : ' 폴더 찾아보기')" :disabled="busy" @click="toggleFolder(target.key)">{{ folderTarget === target.key ? '탐색 닫기' : '폴더 찾아보기' }}</UButton>
+          <UButton variant="ghost" color="neutral" type="button" class="secondary-button" :aria-label="target.label + ' 폴더 선택'" :disabled="busy" @click="toggleFolder(target.key)">선택</UButton>
         </div>
         <p v-if="target.error && settings[target.error]" class="auth-help" role="alert">선택한 경로를 적용하지 못했습니다. {{ settings[target.error] }}</p>
         <p v-else-if="settings[target.active] !== selectedFolder(settings, target.key)" class="auth-help">{{ target.key === 'cache_path' ? '캐시 경로는 저장 후 컨테이너를 재시작하면 적용됩니다.' : '설정을 저장하면 새 다운로드부터 이 폴더를 사용합니다.' }}</p>
-        <div v-if="folderTarget === target.key && target.key === 'cache_path' && settings.library_root !== settings.data_root" class="cache-sources" role="group" aria-label="캐시 폴더 탐색 위치">
-          <UButton :variant="(browseDataRoot) ? 'solid' : 'outline'" :color="(browseDataRoot) ? 'primary' : 'neutral'" type="button" :aria-pressed="browseDataRoot" :disabled="busy" @click="browse('', true)">데이터 폴더</UButton>
-          <UButton :variant="(!browseDataRoot) ? 'solid' : 'outline'" :color="(!browseDataRoot) ? 'primary' : 'neutral'" type="button" :aria-pressed="!browseDataRoot" :disabled="busy" @click="browse('', false)">라이브러리 폴더</UButton>
-        </div>
-        <section v-if="folderTarget === target.key && folders" class="folder-browser" aria-label="서버 폴더 탐색" :aria-busy="busy">
-          <div class="folder-toolbar">
-            <UButton variant="ghost" color="neutral" v-if="folders.parent !== null" type="button" class="secondary-button" :disabled="busy" @click="browse(folders.parent)">↑ 상위 폴더</UButton>
-            <code>{{ folders.absolute }}</code>
-          </div>
-          <ul v-if="folders.children.length">
-            <li v-for="name in folders.children" :key="name">
-              <UButton variant="ghost" color="neutral" type="button" class="folder-row" :disabled="busy" @click="browse(folders.path ? folders.path + '/' + name : name)">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-                <span>{{ name }}</span><span aria-hidden="true">›</span>
-              </UButton>
-            </li>
-          </ul>
-          <p v-else class="auth-help">하위 폴더가 없습니다.</p>
-          <UButton variant="ghost" color="neutral" type="button" class="secondary-button" :disabled="busy" @click="selectFolder">이 폴더 선택</UButton>
-        </section>
-        <UButton variant="ghost" color="neutral" v-if="settings.preferences[target.key] && folderTarget !== target.key" type="button" class="secondary-button" :disabled="busy" @click="settings.preferences[target.key] = ''">기본값 사용</UButton>
+        <UButton variant="ghost" color="neutral" v-if="settings.preferences[target.key]" type="button" class="secondary-button" :disabled="busy" @click="settings.preferences[target.key] = ''">기본값 사용</UButton>
       </section>
+      <UModal :open="!!folderTarget" :title="`${folderTargets.find(t => t.key === folderTarget)?.label || ''} 폴더 선택`" description="서버(컨테이너)가 보는 폴더입니다. 라이브러리 폴더 안에서만 고를 수 있습니다." @update:open="v => { if (!v) closeFolderBrowser() }">
+        <template #body>
+          <div class="picker">
+            <div v-if="folderTarget === 'cache_path' && settings.library_root !== settings.data_root" class="cache-sources" role="group" aria-label="캐시 폴더 탐색 위치">
+              <UButton :variant="browseDataRoot ? 'solid' : 'outline'" :color="browseDataRoot ? 'primary' : 'neutral'" type="button" :disabled="pickerLoading" @click="browse('', true)">데이터 폴더</UButton>
+              <UButton :variant="!browseDataRoot ? 'solid' : 'outline'" :color="!browseDataRoot ? 'primary' : 'neutral'" type="button" :disabled="pickerLoading" @click="browse('', false)">라이브러리 폴더</UButton>
+            </div>
+            <div class="picker-path">
+              <UButton type="button" variant="ghost" color="neutral" square icon="i-lucide-arrow-up" :disabled="pickerLoading || folders?.parent == null" aria-label="위로" @click="browse(folders!.parent!)" />
+              <UInput v-model="pickerInput" class="flex-1 min-w-0" placeholder="루트 기준 경로 (비우면 루트)" aria-label="경로" @keydown.enter.prevent="browse(pickerInput)" />
+              <UButton type="button" variant="soft" :disabled="pickerLoading" @click="browse(pickerInput)">이동</UButton>
+            </div>
+            <code v-if="folders" class="picker-abs">{{ folders.absolute }}</code>
+            <p v-if="pickerLoading" role="status" class="auth-help"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 불러오는 중…</p>
+            <p v-if="pickerError" role="alert" class="auth-help">{{ pickerError }}</p>
+            <ul class="picker-list" :aria-busy="pickerLoading">
+              <li v-for="name in folders?.children || []" :key="name">
+                <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-folder" class="w-full justify-start" @click="browse(folders!.path ? folders!.path + '/' + name : name)">{{ name }}</UButton>
+              </li>
+              <li v-if="folders && !folders.children.length" class="auth-help">하위 폴더 없음</li>
+            </ul>
+          </div>
+        </template>
+        <template #footer>
+          <UButton type="button" variant="ghost" color="neutral" @click="closeFolderBrowser">취소</UButton>
+          <UButton type="button" :disabled="!folders || pickerLoading" @click="selectFolder">이 폴더 선택</UButton>
+        </template>
+      </UModal>
       <Fc2Folders />
     </template>
     <template v-else-if="cacheConfig">
@@ -307,6 +322,10 @@ onMounted(() => run(load))
 .folder-setting>button{justify-self:start}
 .active-folder code,.folder-toolbar code{overflow-wrap:anywhere}
 .folder-selection strong{overflow-wrap:anywhere}
+.picker{display:grid;gap:8px}
+.picker-path{display:flex;gap:6px;align-items:center}
+.picker-list{list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}
+.picker-abs{font-size:.8rem;color:var(--ui-text-muted);word-break:break-all}
 .folder-browser{display:grid;gap:12px;padding:12px;border:0;border-radius:14px;background:var(--canvas)}
 .folder-toolbar code{font-size:12px;color:var(--muted)}
 .folder-browser ul{list-style:none;margin:0;padding:0;max-height:270px;overflow:auto}

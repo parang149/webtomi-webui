@@ -15,30 +15,67 @@ export function newestCompare(a: Sortable, b: Sortable): number {
   return b.createdAt - a.createdAt || b.id.localeCompare(a.id)
 }
 
-export function extractCode(title = ''): string | null {
-  const s = String(title)
-  const t = s.toLowerCase()
-  let m: RegExpMatchArray | null
-  if (t.includes('1pondo') || s.includes('一本道')) return (m = s.match(/\d{6}[_-]\d{3}/)) ? `${m[0]}-1PON` : null
-  if (t.includes('10musume') || s.includes('天然むすめ')) return (m = s.match(/\d{6}[_-]\d{2,3}/)) ? `${m[0]}-10MU` : null
-  if (t.includes('caribbeancom') || s.includes('カリビアンコム')) return (m = s.match(/\d{6}[_-]\d{3}/)) ? `${m[0]}-CARIB` : null
-  if (t.includes('pacopacomama') || s.includes('パコパコママ')) return (m = s.match(/\d{6}[_-]\d{3}/)) ? `${m[0]}-PACO` : null
-  if (t.includes('heyzo')) return (m = s.match(/HEYZO\s+(\d{3,4})/i)) ? `HEYZO ${m[1]}` : null
-  if (t.includes('fc2')) return (m = s.match(/(?<!\d)\d{7,10}(?!\d)/)) ? m[0] : null
-  return null
+// 사이트 별칭(이름 어디에 있든, 대소문자·공백·-·_·. 무시). 순서 중요: caribpr를 carib보다 먼저.
+// 같은 표가 backend/src/fc2files.rs(code_of)와 확장 extension/code.js에 있음 — 고치면 함께.
+const SITES: [string, string[]][] = [
+  ['CARIBPR', ['caribbeancompr', 'caribbeanpr', 'caribpr', 'カリビアンコムプレミアム']],
+  ['1PON', ['1pondo', '1pon', '一本道']],
+  ['10MU', ['10musume', '10mu', '天然むすめ']],
+  ['PACO', ['pacopacomama', 'paco', 'パコパコママ']],
+  ['CARIB', ['caribbeancom', 'caribbean', 'carib', 'カリビアンコム']],
+  ['HEYZO', ['heyzo']],
+  ['TH', ['tokyohot', '東京熱']],
+  ['FC2', ['fc2']],
+];
+// 일반 품번으로 보지 않을 글자(화질·코덱·편 번호 등)
+const NOT_LABEL = new Set(['hd', 'fhd', 'uhd', 'sd', 'mp', 'avc', 'hevc', 'aac', 'ac', 'dts', 'vol', 'part', 'cd', 'disc', 'ep', 'no', 'sp', 'ver', 'av', 'jav', 'cc', 'ch', 'x', 'h', 'p', 'fps', 'bit', 'web', 'dl', 'top', 'best']);
+const pad = (n: string, w: number) => n.padStart(w, '0');
+
+// 품번 규칙(docs/av-meta-plan.md). 사이트 별칭 + 번호를 정식 모양으로.
+// opts.general: 별칭 없을 때 일반 품번(ABC-123) 허용, opts.looseFc2: 이름 앞 6~10자리 숫자를 FC2로(서버 파일 스캔용)
+export function extractCode(title = '', opts: { general?: boolean; looseFc2?: boolean } = {}): string | null {
+  // 사이트 주소(xxx.com, xxx.com@) 지우기
+  const s = String(title).replace(/[\w.-]+\.(?:com|net|org|cc|tv|me|xyz|info|top|fun|vip|jp|cn)@?/gi, ' ');
+  const flat = s.toLowerCase().replace(/[\s_.\-]/g, '');
+  const site = SITES.find(([, names]) => names.some(n => flat.includes(n)))?.[0];
+  let m: RegExpMatchArray | null;
+  if (site === 'FC2') {
+    const at = s.toLowerCase().indexOf('fc2');
+    return (m = s.slice(at).match(/(?<!\d)\d{6,10}(?!\d)/)) ? m[0] : null;
+  }
+  if (site === 'HEYZO') return (m = s.match(/heyzo[\s_-]*(\d{3,4})(?!\d)/i)) ? `HEYZO ${pad(m[1], 4)}` : null;
+  if (site === 'TH') {
+    const t = s.replace(/tokyo[\s_-]*hot|東京熱/gi, ' ');
+    return (m = t.match(/(?<![a-z0-9])([a-z]{1,8})[-_]?(\d{3,5})(?!\d)/i)) ? `${m[1].toLowerCase()}${m[2]}` : null;
+  }
+  if (site) {
+    if (!(m = s.match(/(?<!\d)(\d{6})[_\- ](\d{2,4})(?!\d)/))) return null;
+    const [d, n] = [m[1], m[2]];
+    if (site === '10MU') return `${d}_${pad(n, 2)}-10MU`;
+    if (site === 'CARIB') return `${d}-${pad(n, 3)}-CARIB`;
+    return `${d}_${pad(n, 3)}-${site}`;
+  }
+  if (opts.looseFc2 && (m = s.trim().match(/^(\d{6,10})(?=$|[\s_.([\-　])/)) && !(m[1].length === 8 && /^(19|20)/.test(m[1])) && !/^\d{6}[_\- ]\d{2,4}(?!\d)/.test(s.trim())) return m[1];
+  if (opts.general) {
+    for (const g of s.matchAll(/(?<![a-z0-9])([a-z]{2,6})[-_ ]?(\d{3,5})(?![0-9])/gi)) {
+      if (!NOT_LABEL.has(g[1].toLowerCase())) return `${g[1].toUpperCase()}-${g[2]}`;
+    }
+  }
+  return null;
 }
+
 export const codeKey = (code: string | null) => (code ? code.toUpperCase().replace(/-/g, '') : null)
 
 /** 직접 입력값(비우면 제목에서 자동)으로 서버에 보낼 품번 칸 */
-export function codeFields(title: string, manual: string) {
+export function codeFields(title: string, manual: string, url = '') {
   const m = manual.trim()
-  const code = m || extractCode(title)
+  const code = m || extractCode(title, { general: /supjav\.com/.test(url) })
   return { codeManual: m || null, code, codeKey: codeKey(code) }
 }
 
 type Stat = { count?: number; last?: string; savepath?: string; slot?: string; torrents?: string[] } | undefined
 type DetailItem = { files?: { count: number; size: number; paths?: string[] } | null; fc2?: Fc2Info | null; url: string; urls?: string[]; code?: string | null; status: string; deletedAt: number | null; tags?: string[]; note?: string
-  createdAt?: number; completedAt?: number | null; lastViewedAt?: number | null; supjav?: { date?: string | null }; nyaa?: Record<string, Stat> | null }
+  createdAt?: number; completedAt?: number | null; lastViewedAt?: number | null; supjav?: { date?: string | null }; nyaa?: Record<string, Stat> | null; meta?: MetaInfo | null }
 const when = (v?: number | string | null) => (v ? new Date(v).toLocaleString() : '')
 const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)}` : '')
 /** TAPS 상세 보기 줄 [이름, 값] — 확장 상세 보기와 같은 순서, 빈 값은 뺌 */
@@ -46,7 +83,16 @@ const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)
 export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
 // FC2DB 정보(확장이 fc2db.net에서 수집, firefox-extension/docs/fc2db-plan.md)
 export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null }
-export const thumbOf = (i: { supjav?: { thumb?: string | null }; fc2?: Fc2Info | null }) => i.supjav?.thumb || i.fc2?.thumb || ''
+// MetaTube 작품 정보(서버가 FC2 외 품번에 채움, docs/av-meta-plan.md)
+export type MetaInfo = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; thumb?: string | null; cover?: string | null }
+export const thumbOf = (i: { supjav?: { thumb?: string | null }; fc2?: Fc2Info | null; meta?: MetaInfo | null; codeKey?: string | null }) =>
+  i.supjav?.thumb || i.fc2?.thumb || (i.codeKey && (i.meta?.thumb || i.meta?.cover) ? `/api/meta/cover/${encodeURIComponent(i.codeKey)}` : '')
+function metaRows(m?: MetaInfo | null): [string, string][] {
+  if (!m) return []
+  if (m.missing) return [['작품 정보', '찾지 못함']]
+  if (m.error) return [['작품 정보', `가져오기 실패: ${m.error}`]]
+  return [['레이블', m.label || ''], ['시리즈', m.series || ''], ['판매일', m.date || ''], ['수록 시간', m.duration || ''], ['출연자', (m.actors || []).join(', ')], ['작품 태그', (m.genres || []).join(', ')], ['정보 출처', m.provider ? `${m.provider} (MetaTube)` : '']]
+}
 function fc2Rows(f?: Fc2Info | null): [string, string][] {
   if (!f) return []
   if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음)']]
@@ -68,5 +114,5 @@ export function detailRows(i: DetailItem): [string, string][] {
   ]
   const key = (i as { codeKey?: string | null }).codeKey || ''
   const links: [string, string][] = /^\d{6,10}$/.test(key) ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
-  return [...rows, ...fc2Rows(i.fc2), ...links].filter(r => r[1])
+  return [...rows, ...fc2Rows(i.fc2), ...metaRows(i.meta), ...links].filter(r => r[1])
 }
