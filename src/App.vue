@@ -469,8 +469,10 @@ onUnmounted(() => {
       </Transition>
       <Transition name="tab-fade">
       <section v-show="tab === 'library'">
-      <div class="toolbar library-toolbar"><h2>라이브러리<span v-if="busy" role="status" class="library-busy">확인 중…</span></h2><div class="work-tabs"><UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="refresh(false)" :disabled="busy">전체 스캔</UButton><UButton variant="soft" color="neutral" icon="i-lucide-folder-sync" @click="refresh(true)" :disabled="busy">새 파일·변경 스캔</UButton></div></div>
+      <div class="toolbar library-toolbar"><h2>라이브러리<span v-if="busy" role="status" class="library-busy">확인 중…</span></h2></div>
       <SourceTabs v-model="librarySource" label="라이브러리 출처" reddit fc2 />
+      <!-- 스캔은 Hitomi·E-Hentai 탭에서만(같은 스캔이 두 폴더를 함께 읽음, docs/library-scan-buttons-plan.md) -->
+      <div v-if="librarySource === 'hitomi' || librarySource === 'ehentai'" class="work-tabs library-scan"><UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="refresh(false)" :disabled="busy">전체 스캔</UButton><UButton variant="soft" color="neutral" icon="i-lucide-folder-sync" @click="refresh(true)" :disabled="busy">새 파일·변경 스캔</UButton></div>
       <template v-if="librarySource !== 'reddit' && librarySource !== 'fc2'">
       <label>라이브러리 검색<UInput v-model="filter" type="search" placeholder="제목·ID·작가·태그로 찾기" />
 </label>

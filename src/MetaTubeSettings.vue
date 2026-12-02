@@ -3,7 +3,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 type Job = { running: boolean; total: number; done: number; ok: number; missing: number; failed: number; current: string | null; finished_at: number | null }
-type Status = { installed: boolean; version: string | null; enabled: boolean; running: boolean; job: Job }
+type Status = { installed: boolean; version: string | null; enabled: boolean; proxy?: boolean; proxyError?: string | null; running: boolean; job: Job }
 const st = ref<Status>()
 const busy = ref('')
 const error = ref('')
@@ -28,6 +28,7 @@ async function run(name: string, f: () => Promise<unknown>) {
 }
 const install = () => run('install', () => req('/api/meta/install', { method: 'POST' }))
 const toggle = (on: boolean) => run('enable', () => req('/api/meta/enabled', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) }))
+const setProxy = (on: boolean) => run('proxy', () => req('/api/meta/proxy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) }))
 const collect = () => run('collect', () => req(st.value?.job.running ? '/api/meta/stop' : '/api/meta/collect', { method: 'POST' }))
 const lookup = () => run('lookup', async () => { result.value = undefined; result.value = await req('/api/meta/lookup?code=' + encodeURIComponent(code.value.trim())) })
 const when = (ms: number | null) => ms ? new Date(ms).toLocaleString() : ''
@@ -45,6 +46,11 @@ onBeforeUnmount(() => window.clearTimeout(timer))
       <USwitch :model-value="!!st?.enabled" :disabled="!st?.installed || !!busy" label="켜기" @update:model-value="toggle" />
       <UButton size="sm" variant="soft" :color="st?.job.running ? 'error' : 'primary'" :icon="st?.job.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" :disabled="!st?.enabled || !!busy" @click="collect">{{ st?.job.running ? `정지 (${st.job.done}/${st.job.total})` : '지금 가져오기' }}</UButton>
     </div>
+    <div class="row">
+      <USwitch :model-value="!!st?.proxy" :disabled="!st?.installed || !!busy" label="Reddit 프록시(VPN) 사용" @update:model-value="setProxy" />
+    </div>
+    <p class="auth-help">켜면 MetaTube 작품 정보·썸네일 요청이 설정 › 네트워크의 Reddit 전용 프록시로 나갑니다. 프록시가 꺼져 있거나 연결이 안 되면 직접 연결하지 않고 실패합니다.</p>
+    <p v-if="st?.proxyError" role="alert" class="auth-help">{{ st.proxyError }}</p>
     <p v-if="st?.job.running" role="status" class="auth-help">가져오는 중 {{ st.job.done }}/{{ st.job.total }} · {{ st.job.current }}</p>
     <p v-else-if="st?.job.finished_at" class="auth-help">마지막 {{ when(st.job.finished_at) }} · 가져옴 {{ st.job.ok }} · 못 찾음 {{ st.job.missing }} · 실패 {{ st.job.failed }}</p>
     <form v-if="st?.enabled" class="row" @submit.prevent="lookup">

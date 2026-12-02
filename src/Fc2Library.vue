@@ -139,14 +139,20 @@ async function load() {
 }
 onMounted(load)
 // 작품 정보(MetaTube) 가져오기: 한 번 누르면 시작, 다시 누르면 정지
-const metaJob = ref<{ running: boolean; done: number; total: number } | null>(null)
+const metaJob = ref<{ running: boolean; done: number; total: number; ok?: number; missing?: number; failed?: number } | null>(null)
+// 끝나면 결과 알림(가져올 것이 없으면 바로 끝나서 아무 변화가 없어 보였음)
+function metaDone() {
+  const j = metaJob.value
+  if (!j) return
+  toast.add(j.total ? { title: `작품 정보 가져오기 끝 · 가져옴 ${j.ok || 0} · 못 찾음 ${j.missing || 0} · 실패 ${j.failed || 0}`, duration: 3000 } : { title: '새로 가져올 작품이 없습니다', description: '모두 가져왔습니다. 못 찾은 작품은 7일, 실패는 하루 지나면 다시 시도합니다(⋮ 재수집은 바로).', duration: 3500 })
+}
 let metaTimer = 0
 async function metaPoll() {
   window.clearTimeout(metaTimer)
   const was = metaJob.value?.running
   try { const r = await fetch('/api/meta/status'); if (r.ok) metaJob.value = (await r.json()).job } catch { /* 무시 */ }
   if (metaJob.value?.running) metaTimer = window.setTimeout(metaPoll, 2000)
-  else if (was) void load()
+  else if (was) { void load(); metaDone() }
 }
 async function refetch(g: Group) {
   toast.add({ title: `${g.code} 작품 정보를 다시 가져오는 중…`, duration: 1500 })
@@ -160,10 +166,30 @@ async function metaToggle() {
   const d = await r.json().catch(() => ({}))
   if (!r.ok) toast.add({ title: d.error === 'MetaTube를 먼저 켜세요.' ? '설정 › FC2 폴더 › 작품 정보(MetaTube)에서 설치하고 켜 주세요.' : d.error || `HTTP ${r.status}`, color: 'error' })
   else if (d.stopping) toast.add({ title: '지금 작품을 마치고 멈춥니다', duration: 1500 })
+  const starting = r.ok && !d.stopping
   await metaPoll()
+  if (starting && !metaJob.value?.running) metaDone() // 바로 끝남(가져올 것 없음 등)
 }
+// FC2 영상 폴더 스캔(설정의 [스캔]과 같음). 끝나면 목록 다시 읽기
+const scan = ref<{ running: boolean; stop?: boolean; files: number; probed: number; probe_total: number; errors?: string[] } | null>(null)
+let scanTimer = 0
+async function scanPoll() {
+  window.clearTimeout(scanTimer)
+  const was = scan.value?.running
+  try { const r = await fetch('/api/fc2/summary'); if (r.ok) scan.value = (await r.json()).scan } catch { /* 무시 */ }
+  if (scan.value?.running) scanTimer = window.setTimeout(scanPoll, 2000)
+  else if (was) { void load(); void metaPoll(); const e = scan.value?.errors || []; toast.add(e.length ? { title: 'FC2 스캔 끝(알림 있음)', description: e.slice(0, 3).join(' · '), color: 'warning', duration: 4000 } : { title: `FC2 스캔 끝 · 파일 ${scan.value?.files ?? 0}개`, duration: 2000 }) }
+}
+async function startScan() {
+  // 스캔 중이면 정지(지금 파일을 마치고 멈춤)
+  if (scan.value?.running) { await fetch('/api/fc2/scan/stop', { method: 'POST' }); toast.add({ title: '스캔을 멈추는 중…', duration: 1500 }); return scanPoll() }
+  const r = await fetch('/api/fc2/scan', { method: 'POST' })
+  if (!r.ok && r.status !== 409) toast.add({ title: (await r.json().catch(() => ({}))).error || '스캔을 시작하지 못했습니다', color: 'error' })
+  await scanPoll()
+}
+onMounted(scanPoll)
 onMounted(metaPoll)
-onUnmounted(() => window.clearTimeout(metaTimer))
+onUnmounted(() => { window.clearTimeout(metaTimer); window.clearTimeout(scanTimer) })
 
 const groups = computed<Group[]>(() => {
   const map = new Map<string, Group>()
@@ -235,7 +261,8 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
   <section class="fc2-library" aria-label="FC2 영상">
     <div class="fc2-bar">
       <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색" />
-      <UButton size="sm" variant="soft" :color="metaJob?.running ? 'error' : 'primary'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
+      <UButton variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : 'FC2 스캔' }}</UButton>
+      <UButton variant="soft" :color="metaJob?.running ? 'error' : 'neutral'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
       <UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" :loading="loading" @click="load">새로고침</UButton>
       <ViewToggle v-model="layout" label="FC2 보기 방식" />
     </div>
