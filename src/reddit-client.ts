@@ -1,7 +1,8 @@
 import { ref } from 'vue'
 export type RedditConfig = { enabled: boolean; subreddit: string; subreddits: string[]; all_media: boolean; show_titles: boolean; batch_size?: number; request_interval?: number; mode?: 'download' | 'online'; redgifs_original?: boolean; fresh_list?: boolean }
 export type RedditSubscribers = { count: number | null; updated_at: number | null; attempted_at: number | null }
-export type RedditProxy = { enabled: boolean; url: string; username: string; password_set: boolean }
+export type ProxyTargets = { reddit: boolean; metatube: boolean; hitomi: boolean; ehentai: boolean; comics: boolean }
+export type RedditProxy = { enabled: boolean; url: string; username: string; password_set: boolean; targets?: ProxyTargets }
 export type RedditStatus = { saves?: Record<string, string>; proxy?: RedditProxy; config: RedditConfig; installed: boolean; version: string; cookies: boolean; busy: boolean; installing: boolean; stopping: boolean; failed_downloads?: number; message: string; exhausted: boolean; subscribers?: Record<string, RedditSubscribers>; subscribers_refreshing?: boolean; subscribers_message?: string }
 export type RedditItem = { id: string; title: string; kind: 'image' | 'gif' | 'video'; created: number; downloaded_at?: number | null; sequence?: number; subreddit: string; seen_at?: number | null; gallery_seen_at?: number | null; is_new?: boolean; stored?: boolean; resource?: { source?: string; playback?: string; thumbnail?: string; post_id?: string } }
 export const redditStatus = ref<RedditStatus>()
@@ -30,7 +31,7 @@ export function subscriberDescription(name: string) {
 export function redditMediaUrl(item: RedditItem, thumbnail = false, original = true) {
   if (item.stored && (!thumbnail || item.kind !== 'video')) return `/api/reddit/media/${item.id}`
   if (original && !thumbnail && item.kind === 'video' && redditStatus.value?.config?.redgifs_original) return `/api/reddit/video/${item.id}`
-  if (redditStatus.value?.proxy?.enabled) return `/api/reddit/${thumbnail ? 'thumbnail' : 'media'}/${item.id}`
+  if (redditStatus.value?.proxy?.enabled && redditStatus.value.proxy.targets?.reddit) return `/api/reddit/${thumbnail ? 'thumbnail' : 'media'}/${item.id}`
   const candidate = thumbnail ? item.resource?.thumbnail : item.resource?.playback || item.resource?.source
   try {
     const url = new URL(candidate || '')

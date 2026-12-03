@@ -25,12 +25,20 @@ function waitLabel(job: Job) {
   return seconds < 60 ? '서버 대기 중 · 곧 재개' : `서버 대기 중 · ${Math.ceil(seconds / 60)}분 후 재개`
 }
 const activeStates = ['queued','downloading','pausing','cancelling','finalizing']
-const filteredJobs = computed(() => sourceJobs.value.filter(job => filter.value === 'all' || (filter.value === 'active' ? activeStates.includes(job.status) : filter.value === 'completed' ? job.status === 'completed' : !activeStates.includes(job.status) && job.status !== 'completed')))
+const inFilter = (job: Job, f: string) => f === 'all' || (f === 'active' ? activeStates.includes(job.status) : f === 'queued' ? job.status === 'queued' : f === 'completed' ? job.status === 'completed' : !activeStates.includes(job.status) && job.status !== 'completed')
+const filteredJobs = computed(() => sourceJobs.value.filter(job => inFilter(job, filter.value)))
+const filterCount = (f: string) => sourceJobs.value.filter(job => inFilter(job, f)).length
+// 순서 고정: 받는 중 → 마무리·일시정지·취소 중 → 대기(받을 순서, 먼저 넣은 것 위) → 나머지(정렬 방향 적용)
+const queue = computed(() => sourceJobs.value.filter(job => job.status === 'queued'))
+const queuePos = computed(() => new Map(queue.value.map((job, i) => [jobKey(job), i + 1])))
 const visibleJobs = computed(() => {
-  const ordered = sortDirection.value === 'asc' ? filteredJobs.value : [...filteredJobs.value].reverse()
+  const all = filteredJobs.value
+  const rest = all.filter(job => !activeStates.includes(job.status))
   return [
-    ...ordered.filter(job => job.status === 'downloading'),
-    ...ordered.filter(job => job.status !== 'downloading'),
+    ...all.filter(job => job.status === 'downloading'),
+    ...all.filter(job => ['finalizing', 'pausing', 'cancelling'].includes(job.status)),
+    ...all.filter(job => job.status === 'queued'),
+    ...(sortDirection.value === 'asc' ? rest : [...rest].reverse()),
   ]
 })
 const labels: Record<string, string> = { queued: '대기 중', downloading: '다운로드 중', finalizing: '저장 마무리 중', pausing: '일시정지 중', paused: '일시정지', cancelling: '취소 중', cancelled: '취소됨', completed: '완료', failed: '실패', interrupted: '중단됨' }
@@ -148,7 +156,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
   <section><h2>다운로드</h2><p v-if="error" role="alert">{{ error }}</p><p v-if="!jobs.length">다운로드 작업이 없습니다.</p>
     <SourceTabs v-model="source" label="다운로드 출처" />
     <div class="job-filters">
-      <label>작업 필터<AppSelect v-model="filter" label="작업 필터" :options="[{'value': 'all', 'label': `전체 (${sourceJobs.length})`}, {'value': 'active', 'label': '진행 중'}, {'value': 'stopped', 'label': '일시정지·중단·실패'}, {'value': 'completed', 'label': '완료'}]" /></label>
+      <label>작업 필터<AppSelect v-model="filter" label="작업 필터" :options="[{'value': 'all', 'label': `전체 (${sourceJobs.length})`}, {'value': 'active', 'label': `진행 중 (${filterCount('active')})`}, {'value': 'queued', 'label': `대기 중 (${filterCount('queued')})`}, {'value': 'stopped', 'label': `일시정지·중단·실패 (${filterCount('stopped')})`}, {'value': 'completed', 'label': `완료 (${filterCount('completed')})`}]" /></label>
       <label>정렬 방향<AppSelect v-model="sortDirection" label="정렬 방향" :options="[{'value': 'asc', 'label': '오름차순'}, {'value': 'desc', 'label': '내림차순'}]" /></label>
       <UButton variant="outline" color="neutral" type="button" :disabled="pending || !hasFinishedJobs" @click="clearFinished">완료·취소 작업 제거</UButton>
       <UButton variant="outline" color="neutral" type="button" icon="i-lucide-pause" :disabled="pending || !pausable.length" @click="controlAll('pause')">모두 일시정지</UButton>
@@ -173,7 +181,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <CollapsibleRoot as="article" class="job" :class="{ 'job-open': detailed || expanded.has(jobKey(job)) }" :open="detailed || expanded.has(jobKey(job))" :data-source="job.source ?? 'hitomi'">
         <component :is="detailed ? 'div' : CollapsibleTrigger" class="job-summary" @click="!detailed && animateCard(job, $event)">
           <strong>{{ job.title }}</strong>
-          <span class="job-summary-meta">#{{ job.id }} <UBadge class="job-status" :data-status="job.status">{{ labels[job.status] || job.status }}</UBadge> <UBadge v-if="waitLabel(job)" color="warning" variant="soft">{{ waitLabel(job) }}</UBadge> {{ !job.total && job.status === 'downloading' ? '페이지 확인 중' : `${job.downloaded} / ${job.total || '?'}페이지` }}</span>
+          <span class="job-summary-meta">#{{ job.id }} <UBadge class="job-status" :data-status="job.status">{{ labels[job.status] || job.status }}</UBadge> <UBadge v-if="job.status === 'queued' && queuePos.get(jobKey(job))" color="neutral" variant="soft">대기 {{ queuePos.get(jobKey(job)) }}번째 / {{ queue.length }}개</UBadge> <UBadge v-if="waitLabel(job)" color="warning" variant="soft">{{ waitLabel(job) }}</UBadge> {{ !job.total && job.status === 'downloading' ? '페이지 확인 중' : `${job.downloaded} / ${job.total || '?'}페이지` }}</span>
         </component>
         <UProgress v-if="!detailed && !expanded.has(jobKey(job)) && (job.total > 0 || job.status === 'downloading')" class="job-progress" :class="{ 'is-downloading': job.status === 'downloading', 'is-indeterminate': !job.total }" :model-value="job.total ? Math.min(100, job.downloaded / job.total * 100) : 0" :aria-label="`${job.title} 다운로드 진행률`"></UProgress>
             <div v-if="detailed || expanded.has(jobKey(job))" class="job-cover">

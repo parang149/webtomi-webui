@@ -10,7 +10,7 @@ new Function('module', 'exports', 'require', code)(module, module.exports, creat
 const { redditMediaUrl, redditPostUrl } = module.exports
 
 test('original RedGIFs test mode uses lazy resolver, preview fallback and saved files remain independent', () => {
-  module.exports.redditStatus.value={config:{redgifs_original:true},proxy:{enabled:true}}
+  module.exports.redditStatus.value={config:{redgifs_original:true},proxy:{enabled:true,targets:{reddit:true}}}
   const item={id:'v',kind:'video',resource:{playback:'https://v.redd.it/preview.mp4'}}
   try {
     assert.equal(redditMediaUrl(item),'/api/reddit/video/v')
@@ -21,7 +21,7 @@ test('original RedGIFs test mode uses lazy resolver, preview fallback and saved 
 })
 
 test('enabled Reddit proxy keeps remote media on authenticated relay routes and saved files local', () => {
-  module.exports.redditStatus.value = { proxy: { enabled: true } }
+  module.exports.redditStatus.value = { proxy: { enabled: true, targets: { reddit: true } } }
   const item = { id: 'remote', kind: 'video', resource: { playback: 'https://v.redd.it/a.mp4', thumbnail: 'https://preview.redd.it/a.jpg' } }
   try {
     assert.equal(redditMediaUrl(item), '/api/reddit/media/remote')

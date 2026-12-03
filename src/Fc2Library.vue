@@ -19,13 +19,17 @@ const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' 
 // 세로 4K 등 높이 2304 넘는 H.264는 iPhone이 제대로 못 풂(2026-12 확인, HEVC로 바꾸면 됨)
 const iphoneBad = (f: File) => f.vcodec === 'h264' && (f.height ?? 0) > 2304
 const fmt = (f: File) => [f.ext?.toUpperCase(), f.vcodec ? CODEC[f.vcodec] || f.vcodec.toUpperCase() : '', f.width ? `${f.width}×${f.height}` : '', f.duration ? `${Math.round(f.duration / 60)}분` : ''].filter(Boolean).join(' · ')
-type Meta = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null }
+type Meta = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null; mosaic?: string | null; makerCodes?: { code: string; site?: string | null }[]; edited?: string[]; filled?: boolean }
 type Info = { meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
 type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; thumb: string; text: string }
 
 const files = ref<File[]>([])
 const info = ref<Record<string, Info>>({})
 const watch_ = ref<Record<string, { count: number; last: number }>>({})
+// DB 모드(설정 › FC2 DB모드 탭): DB 제작 폴더 파일만, 영상 폴더에도 있는 품번은 '라이브러리에 있음'
+const props = defineProps<{ dbOnly?: boolean }>()
+const dq = props.dbOnly ? '?db=1' : ''
+const inLib = ref(new Set<string>())
 const loading = ref(false)
 const error = ref('')
 const q = ref('')
@@ -33,6 +37,25 @@ const root = ref('all')
 const kind = ref<string>('all')
 const limit = ref(60)
 const detail = ref<Group>()
+// 제목 앞 품번(필터·정렬 칸 스위치, 기본 끔): 끄면 제목 맨 앞의 그 작품 품번만 떼서 보여 줌(괄호째, 중간·뒤 품번은 그대로). 저장된 제목은 그대로
+const titleCode = ref(localStorage.getItem('fc2-title-code') === '1')
+watch(titleCode, v => localStorage.setItem('fc2-title-code', v ? '1' : '0'))
+function stripCode(t: string, code: string | null): string {
+  if (!code) return t
+  // FC2 품번은 숫자만 저장됨 → FC2PPV·FC2를 붙인 모양도 같은 품번으로
+  if (/^\d{6,10}$/.test(code)) { for (const c of [`FC2PPV${code}`, `FC2${code}`]) { const r = stripCode(t, c); if (r !== t) return r } }
+  const want = code.replace(/[^0-9a-z]/gi, '').toUpperCase()
+  const open = /^\s*([[【(]\s*)?/.exec(t)!
+  let i = open[0].length, got = ''
+  for (; i < t.length && got.length < want.length; i++) {
+    const c = t[i]!
+    if (/[0-9a-z]/i.test(c)) got += c.toUpperCase(); else if (!/[\s_\-.]/.test(c)) return t
+  }
+  if (got !== want || /[0-9a-z]/i.test(t[i] || '')) return t
+  if (open[1]) { const close = /^\s*[\]】)]/.exec(t.slice(i)); if (!close) return t; i += close[0].length }
+  return t.slice(i).replace(/^[\s:：\-–]+/, '') || t
+}
+const shown = (g?: Group) => g ? (titleCode.value ? g.title : stripCode(g.title, g.code)) : ''
 const playing = ref<File>()
 const playingKey = ref('')
 const editorOpen = ref(false)
@@ -66,6 +89,8 @@ async function setFav(kind: Favorite['kind'], name: string, on: boolean) {
   if (r.ok) favs.value = await r.json()
   else toast.add({ title: '즐겨찾기를 저장하지 못했습니다', color: 'error' })
 }
+const actorsOf = (g: Group) => fcOf(g).actors
+const favActor = (name: string) => favs.value.some(f => f.kind === 'actor' && f.name === name)
 const favOf = (g: Group) => { const e = fcOf(g); return favs.value.some(f => favHit(e, f)) }
 // 별점: 누르면 바로 저장(실패하면 되돌림)
 const ratingOf = (g?: Group) => (g?.info?.item?.rating ?? null) as number | null
@@ -87,6 +112,9 @@ async function onWatched() {
 }
 const layout = ref<'grid' | 'list'>(localStorage.getItem('fc2-layout') === 'grid' ? 'grid' : 'list')
 watch(layout, v => localStorage.setItem('fc2-layout', v))
+// 그리드 카드 크기(데스크톱만): 크게 280px / 작게 180px
+const gridSmall = ref(localStorage.getItem('fc2-grid-size') === 'small')
+watch(gridSmall, v => localStorage.setItem('fc2-grid-size', v ? 'small' : 'large'))
 const toast = useToast()
 const fc2db = (c: string) => `https://fc2db.net/work/${c}/`
 const fc2page = (c: string) => `https://adult.contents.fc2.com/article/${c}/`
@@ -106,6 +134,8 @@ function copy(text: string, what: string) {
 function menu(g: Group) {
   const items: any[] = [{ label: '재생', icon: 'i-lucide-play', onSelect: () => play(g, g.files[0]) }, { label: '상세 보기', icon: 'i-lucide-info', onSelect: () => { detail.value = g } }]
   const m = g.info?.meta
+  if (g.code && g.site === 'fc2') items.push({ label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
+  if (props.dbOnly && g.code && g.site === 'fc2') items.push({ label: 'supjav에서 수집', icon: 'i-lucide-search', onSelect: () => supjav(g) })
   if (g.code && g.site !== 'fc2') items.push(...(m?.homepage && /^https?:\/\//.test(m.homepage) ? [{ label: `${m.provider}에서 열기`, icon: 'i-lucide-external-link', to: m.homepage, target: '_blank' }] : []), { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') }, { label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
   if (g.code && g.site === 'fc2') items.push({ label: 'FC2DB에서 열기', icon: 'i-lucide-external-link', to: fc2db(g.code), target: '_blank' }, { label: 'FC2에서 열기', icon: 'i-lucide-external-link', to: fc2page(g.code), target: '_blank' }, { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') })
   return items
@@ -130,21 +160,21 @@ async function load() {
   loadN.value++
   loading.value = true; error.value = ''
   try {
-    const r = await fetch('/api/fc2/library')
+    const r = await fetch(`/api/fc2/library${dq}`)
     if (!r.ok) throw new Error('불러오지 못했습니다.')
     const d = await r.json()
-    files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []
+    files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
   } catch (e) { error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { loading.value = false }
 }
 onMounted(load)
 // 작품 정보(MetaTube) 가져오기: 한 번 누르면 시작, 다시 누르면 정지
-const metaJob = ref<{ running: boolean; done: number; total: number; ok?: number; missing?: number; failed?: number } | null>(null)
+const metaJob = ref<{ running: boolean; done: number; total: number; ok?: number; missing?: number; failed?: number; note?: string } | null>(null)
 // 끝나면 결과 알림(가져올 것이 없으면 바로 끝나서 아무 변화가 없어 보였음)
 function metaDone() {
   const j = metaJob.value
   if (!j) return
-  toast.add(j.total ? { title: `작품 정보 가져오기 끝 · 가져옴 ${j.ok || 0} · 못 찾음 ${j.missing || 0} · 실패 ${j.failed || 0}`, duration: 3000 } : { title: '새로 가져올 작품이 없습니다', description: '모두 가져왔습니다. 못 찾은 작품은 7일, 실패는 하루 지나면 다시 시도합니다(⋮ 재수집은 바로).', duration: 3500 })
+  toast.add(j.total ? { title: `작품 정보 가져오기 끝 · 가져옴 ${j.ok || 0} · 못 찾음 ${j.missing || 0} · 실패 ${j.failed || 0}`, description: j.note || undefined, color: j.note ? 'warning' : undefined, duration: j.note ? 8000 : 3000 } : { title: '새로 가져올 작품이 없습니다', description: '모두 가져왔습니다. 못 찾은 작품은 7일, 실패는 하루 지나면 다시 시도합니다(⋮ 재수집은 바로).', duration: 3500 })
 }
 let metaTimer = 0
 async function metaPoll() {
@@ -154,12 +184,36 @@ async function metaPoll() {
   if (metaJob.value?.running) metaTimer = window.setTimeout(metaPoll, 2000)
   else if (was) { void load(); metaDone() }
 }
+// DB 보기 시험: 연결된 확장이 새 탭에서 supjav 품번 검색 → FC2 최신 글을 빈 칸만 채움
+async function supjav(g: Group) {
+  const r = await fetch('/api/vault-command/supjav', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: g.code }) }).catch(() => null)
+  const d = await r?.json().catch(() => ({})) ?? {}
+  if (!r?.ok) { toast.add({ title: d.error || 'supjav 수집을 보내지 못했습니다', color: 'error' }); return }
+  toast.add({ title: `${g.code} supjav 수집을 확장에 보냄`, duration: 1500 })
+  let warned = false
+  for (let i = 0, start = Date.now(); Date.now() - start < 240000; i++) {
+    await new Promise(res => setTimeout(res, 1000))
+    const j = await fetch(`/api/vault-command/${d.id}`).then(x => x.ok ? x.json() : null).catch(() => null)
+    if (!j) continue
+    if (j.status === 'waiting' && Date.now() - start > 10000) { toast.add({ title: '확장이 응답하지 않습니다', color: 'error' }); return }
+    if (j.status === 'challenge' && !warned) { warned = true; toast.add({ title: 'supjav Cloudflare 확인 화면: 브라우저에서 통과해 주세요', color: 'warning', duration: 8000 }) }
+    if (j.status === 'done') { toast.add({ title: `${g.code} supjav 수집 · ${j.message || ''}`, description: j.title, color: 'success', duration: 4000 }); await load(); return }
+    if (j.status === 'missing') { toast.add({ title: `${g.code} supjav에서 FC2 글을 찾지 못했습니다`, color: 'warning' }); return }
+    if (j.status === 'error') { toast.add({ title: `supjav 수집 실패: ${j.message || ''}`, color: 'error' }); return }
+  }
+  toast.add({ title: 'supjav 수집 결과를 기다리다 멈췄습니다', color: 'warning' })
+}
+// 보관함 항목의 supjav 주소(대표 주소 + 다른 주소)
+function supjavUrls(g: Group): string[] {
+  const it = g.info?.item
+  return [...new Set([it?.url, ...(Array.isArray(it?.urls) ? it.urls : [])])].filter((u): u is string => typeof u === 'string' && /^https:\/\/supjav\.com\//.test(u))
+}
 async function refetch(g: Group) {
   toast.add({ title: `${g.code} 작품 정보를 다시 가져오는 중…`, duration: 1500 })
   const r = await fetch(`/api/meta/refetch/${encodeURIComponent(g.key)}`, { method: 'POST' }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}
   if (!r?.ok) toast.add({ title: d.error === 'MetaTube를 먼저 켜세요.' ? '설정 › FC2 폴더 › 작품 정보(MetaTube)에서 설치하고 켜 주세요.' : d.error || '다시 가져오지 못했습니다', color: 'error' })
-  else { toast.add({ title: d.missing ? `${g.code} 정보를 찾지 못했습니다` : `${g.code} 작품 정보 갱신`, color: d.missing ? 'warning' : 'success', duration: 2000 }); await load() }
+  else { toast.add({ title: d.missing ? `${g.code} 정보를 찾지 못했습니다${d.kept ? ' (기존 정보 그대로)' : ''}` : `${g.code} 작품 정보 갱신`, color: d.missing ? 'warning' : 'success', duration: 2000 }); await load() }
 }
 async function metaToggle() {
   const r = await fetch(metaJob.value?.running ? '/api/meta/stop' : '/api/meta/collect', { method: 'POST' })
@@ -176,14 +230,14 @@ let scanTimer = 0
 async function scanPoll() {
   window.clearTimeout(scanTimer)
   const was = scan.value?.running
-  try { const r = await fetch('/api/fc2/summary'); if (r.ok) scan.value = (await r.json()).scan } catch { /* 무시 */ }
+  try { const r = await fetch(`/api/fc2/summary${dq}`); if (r.ok) scan.value = (await r.json()).scan } catch { /* 무시 */ }
   if (scan.value?.running) scanTimer = window.setTimeout(scanPoll, 2000)
   else if (was) { void load(); void metaPoll(); const e = scan.value?.errors || []; toast.add(e.length ? { title: 'FC2 스캔 끝(알림 있음)', description: e.slice(0, 3).join(' · '), color: 'warning', duration: 4000 } : { title: `FC2 스캔 끝 · 파일 ${scan.value?.files ?? 0}개`, duration: 2000 }) }
 }
 async function startScan() {
   // 스캔 중이면 정지(지금 파일을 마치고 멈춤)
   if (scan.value?.running) { await fetch('/api/fc2/scan/stop', { method: 'POST' }); toast.add({ title: '스캔을 멈추는 중…', duration: 1500 }); return scanPoll() }
-  const r = await fetch('/api/fc2/scan', { method: 'POST' })
+  const r = await fetch(`/api/fc2/scan${dq}`, { method: 'POST' })
   if (!r.ok && r.status !== 409) toast.add({ title: (await r.json().catch(() => ({}))).error || '스캔을 시작하지 못했습니다', color: 'error' })
   await scanPoll()
 }
@@ -200,7 +254,7 @@ const groups = computed<Group[]>(() => {
       const i = f.code ? info.value[f.key ?? f.code] : undefined
       const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
       const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
-      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || name(f.path), thumb: fc2?.thumb || i?.thumb || (meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
+      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || name(f.path), thumb: fc2?.thumb || i?.thumb || (meta?.edited?.includes('thumb') && meta.thumb ? meta.thumb : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
       g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
       map.set(key, g)
     }
@@ -212,11 +266,15 @@ const groups = computed<Group[]>(() => {
 const roots = computed(() => [{ value: 'all', label: '전체 폴더' }, ...[...new Set(files.value.map(f => f.root))].map(r => ({ value: r, label: r }))])
 const KIND_TEST: Record<string, (f: File) => boolean> = { h264: f => f.vcodec === 'h264', hevc: f => f.vcodec === 'hevc', av1: f => f.vcodec === 'av1', mp4: f => f.ext === 'mp4', mkv: f => f.ext === 'mkv', other: f => !/\.(mp4|mkv|m4v)$/i.test(f.path), iphone: iphoneBad, noprobe: f => !f.vcodec }
 const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['av1', 'AV1'], ['mp4', 'MP4'], ['mkv', 'MKV'], ['other', 'AVI·WMV 등'], ['iphone', 'iPhone 재생 주의'], ['noprobe', '코덱 정보 없음']]
-const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(g => g.code && !g.info?.fc2).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
+// DB 정보 없음: 품번 있고 가져온 정보(FC2=fc2, 그 밖=MetaTube)가 없거나 못 찾음, 또는 썸네일 없음
+// 편집에서 정한 'DB 정보 채워짐'(filled)이 있으면 그것대로
+const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.filled
+const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
+const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
   ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
 const kinds = computed(() => [
   { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'FC2 정보 없음', n: counts.value.noinfo },
+  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo },
   { value: 'fav', label: '♥ 즐겨찾기 포함', n: counts.value.fav },
   { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
@@ -246,7 +304,7 @@ const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
   return groups.value.filter(g => (root.value === 'all' || g.files.some(f => f.root === root.value)) && (site.value === 'all' || g.site === site.value)
-    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : !!g.code && !g.info?.fc2))
+    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
 watch([q, root, site, kind, facet], () => { limit.value = 60 })
@@ -261,9 +319,10 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
   <section class="fc2-library" aria-label="FC2 영상">
     <div class="fc2-bar">
       <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색" />
-      <UButton variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : 'FC2 스캔' }}</UButton>
+      <UButton variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : (dbOnly ? 'DB 스캔' : 'FC2 스캔') }}</UButton>
       <UButton variant="soft" :color="metaJob?.running ? 'error' : 'neutral'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
       <UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" :loading="loading" @click="load">새로고침</UButton>
+      <span v-if="layout === 'grid'" class="grid-size" role="group" aria-label="카드 크기"><UButton size="xs" :variant="gridSmall ? 'outline' : 'solid'" color="neutral" @click="gridSmall = false">크게</UButton><UButton size="xs" :variant="gridSmall ? 'solid' : 'outline'" color="neutral" @click="gridSmall = true">작게</UButton></span>
       <ViewToggle v-model="layout" label="FC2 보기 방식" />
     </div>
     <FilterFold storage-key="fc2-filter-open" :active="activeFilters">
@@ -278,27 +337,33 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
           <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
       </div>
-      <FacetBar v-model="facet" :list="facetList" storage-key="fc2-facet" :favorites="favs" @fav="setFav" />
+      <USwitch v-model="titleCode" size="sm" label="제목 앞 품번" />
+      <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
-    <p class="auth-help">{{ visible.length.toLocaleString() }}개 · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정과 스캔은 설정 › 라이브러리 › FC2 영상 폴더</p>
+    <p class="auth-help">{{ visible.length.toLocaleString() }}개 · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</p>
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
-    <p v-else-if="!loading && !files.length" class="empty">스캔한 FC2 파일이 없습니다. 설정 › 라이브러리에서 폴더를 추가하고 스캔하세요.</p>
+    <p v-else-if="!loading && !files.length" class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
     <BottomPull :enabled="visible.length > limit" :loading="false" :refresh-enabled="true" :refresh-loading="loading" @load="limit += 60" @refresh="load()">
-    <ul :class="layout === 'grid' ? 'fc2-grid' : 'fc2-list'">
+    <ul :class="layout === 'grid' ? ['fc2-grid', { small: gridSmall }] : 'fc2-list'">
       <li v-for="g in visible.slice(0, limit)" :key="g.key" class="fc2-item">
         <div class="fc2-row">
           <button type="button" class="fc2-open" data-pull-surface @click="detail = g">
-            <img v-if="g.thumb" :src="bust(g.thumb)" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />
-            <span v-else class="no-thumb" aria-hidden="true">FC2</span>
-            <span v-if="ratingOf(g) != null" class="thumb-rating"><span>★{{ ratingOf(g) }}</span></span>
+            <span class="thumb-col">
+              <img v-if="g.thumb" :src="bust(g.thumb)" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />
+              <span v-else class="no-thumb" aria-hidden="true">FC2</span>
+              <span v-if="ratingOf(g) != null || favOf(g)" class="thumb-rating"><span><template v-if="ratingOf(g) != null">★{{ ratingOf(g) }}</template><b v-if="favOf(g)" class="fav-mark" title="즐겨찾기">♥</b></span></span>
+            </span>
             <span class="fc2-text">
-              <span class="title-row"><b><UIcon v-if="watch_[g.key]" name="i-lucide-check-check" class="seen" :title="`${watch_[g.key].count}회 봄`" />{{ g.title }}</b><span v-if="ratingOf(g) != null" class="rating">★{{ ratingOf(g) }}</span><span v-if="favOf(g)" class="fav-mark" title="즐겨찾기">♥</span></span>
+              <span class="title-row"><b><UIcon v-if="watch_[g.key]" name="i-lucide-check-check" class="seen" :title="`${watch_[g.key].count}회 봄`" />{{ shown(g) }}</b><UBadge v-if="dbOnly && inLib.has(g.key)" size="sm" variant="soft" color="success" class="flex-none">라이브러리에 있음</UBadge><span v-if="ratingOf(g) != null" class="rating">★{{ ratingOf(g) }}</span></span>
               <small>
-                <template v-if="g.code">{{ codeLabel(g) }}</template><UBadge v-else color="warning" variant="subtle" size="sm">품번 없음</UBadge>
+                <span v-if="g.code" class="code-badge" title="눌러서 품번 복사" @click.stop="copy(codeLabel(g), '품번')">{{ codeLabel(g) }}</span><UBadge v-else color="warning" variant="subtle" size="sm">품번 없음</UBadge>
                 · {{ g.files[0].root }}<template v-if="g.files.length > 1"> · 파일 {{ g.files.length }}개</template> · {{ size(g.size) }} · {{ day(g.mtime) }}<template v-if="watch_[g.key]"> · {{ watch_[g.key].count }}회 봄</template>
               </small>
               <small v-if="g.files[0].vcodec">{{ fmt(g.files[0]) }}<UBadge v-if="g.files.some(iphoneBad)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 주의</UBadge>
-                <template v-if="g.info?.fc2?.seller"> · {{ g.info.fc2.seller.name }}</template>
+              </small>
+              <small v-if="g.info?.fc2?.seller || actorsOf(g).length" class="people">
+                <span v-if="g.info?.fc2?.seller" class="seller">판매자 {{ g.info.fc2.seller.name }}</span>
+                <span v-if="actorsOf(g).length" class="actors"><UIcon name="i-lucide-user" /><span v-for="a in actorsOf(g).slice(0, 4)" :key="a" class="actor" title="이 출연자로 거르기" @click.stop="addFacet('actors', a)">{{ a }}<template v-if="favActor(a)">♥</template></span><span v-if="actorsOf(g).length > 4" class="more">외 {{ actorsOf(g).length - 4 }}명</span></span>
               </small>
               <small v-if="cardTags(g).length" class="tags">{{ cardTags(g).slice(0, 6).join(' · ') }}</small>
             </span>
@@ -311,7 +376,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
     </ul>
     <p v-if="visible.length > limit" class="auth-help text-center">아래로 당기면 더 불러옵니다 ({{ (visible.length - limit).toLocaleString() }}개 남음)</p>
     </BottomPull>
-    <UModal :open="!!detail" :title="detail?.title" :ui="{ title: 'pe-10' }" @update:open="v => { if (!v) detail = undefined }">
+    <UModal :open="!!detail" :title="shown(detail)" :ui="{ title: 'pe-10' }" @update:open="v => { if (!v) detail = undefined }">
       <template #body>
         <div v-if="detail" class="fc2-detail">
           <img v-if="detail.thumb" :src="bust(detail.thumb)" alt="" referrerpolicy="no-referrer" />
@@ -332,6 +397,9 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
               <template v-for="m in [detail.info?.meta]" :key="'m'">
                 <template v-if="m && !m.missing && !m.error">
                   <template v-if="m.label"><dt>레이블</dt><dd><UButton size="xs" variant="link" @click="addFacet('labels', m.label)">{{ m.label }}</UButton><span v-if="m.maker && m.maker !== m.label" class="text-muted"> ({{ m.maker }})</span></dd></template>
+                  <template v-if="m.maker && !m.label"><dt>메이커</dt><dd>{{ m.maker }}</dd></template>
+                  <template v-if="m.mosaic"><dt>모자이크</dt><dd>{{ m.mosaic }}</dd></template>
+                  <template v-if="m.makerCodes?.length"><dt>판매원 품번</dt><dd>{{ m.makerCodes.map(x => x.site ? `${x.code} (${x.site})` : x.code).join(', ') }}</dd></template>
                   <template v-if="m.series"><dt>시리즈</dt><dd>{{ m.series }}</dd></template>
                   <template v-if="m.date"><dt>판매일</dt><dd>{{ m.date }}</dd></template>
                   <template v-if="m.duration"><dt>수록 시간</dt><dd>{{ m.duration }}</dd></template>
@@ -348,6 +416,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
             <template v-if="detail.info?.fc2?.hold"><dt>FC2 정보</dt><dd>보류 (fc2db·FC2 모두 없음)</dd></template>
             <template v-else-if="detail.code && detail.site === 'fc2' && !detail.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
             <template v-if="detail.code && detail.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(detail.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(detail.code)" target="_blank" rel="noreferrer noopener">FC2</a></dd></template>
+            <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><div v-for="u in supjavUrls(detail)" :key="u" class="file-line"><a :href="u" target="_blank" rel="noreferrer noopener">{{ u }}</a></div></dd></template>
             <dt>파일</dt><dd><div v-for="f in detail.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }} · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
           <UButton v-if="detail.info?.item" icon="i-lucide-pencil" variant="soft" class="justify-self-start" @click="editorOpen = true">편집</UButton>
@@ -368,15 +437,15 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
 .title-row{display:flex;gap:6px;align-items:baseline;min-width:0}
 .title-row b{min-width:0}
 .title-row .rating{flex:none;font-size:.85rem}
-.thumb-rating{display:none}
-.fav-mark{flex:none;color:#f43f5e;font-size:.85rem}
+.thumb-col{display:flex;flex-direction:column;align-items:center;gap:3px;flex:none}.title-row .rating{display:none}.fc2-list .thumb-rating span{font-size:.95rem;padding:0;background:none}
+.fav-mark{color:#f43f5e;margin-left:7px}.thumb-rating span>.fav-mark:first-child{margin-left:0}
 .fc2-grid .title-row .rating{display:none}
-.fc2-grid .thumb-rating{display:flex;position:absolute;left:0;top:0;width:100%;aspect-ratio:16/9;align-items:flex-end;padding:6px;pointer-events:none}
-.thumb-rating span{padding:1px 6px;border-radius:6px;background:rgb(0 0 0 / .65);color:#f5b301;font-size:.8rem;font-weight:600;font-variant-numeric:tabular-nums}
+.fc2-grid .thumb-col{display:block;position:relative}.fc2-grid .thumb-col img{display:block}.fc2-grid .thumb-rating{display:flex;position:absolute;left:0;top:0;width:100%;height:100%;align-items:flex-end;padding:6px;pointer-events:none}
+.thumb-rating span{padding:1px 6px;border-radius:6px;background:rgb(0 0 0 / .65);color:#f5b301;font-size:.95rem;font-weight:600;font-variant-numeric:tabular-nums}
 .player-rating{display:flex;justify-content:center;margin-top:10px}
 .fc2-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .fc2-list,.fc2-grid{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-.fc2-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.fc2-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}@media (min-width:640px){.fc2-grid:not(.small){grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}}.grid-size{display:none;gap:4px}@media (min-width:640px){.grid-size{display:inline-flex}}
 .fc2-row{display:flex;gap:4px;padding:6px;border-radius:10px;background:var(--ui-bg-elevated);align-items:center;position:relative}
 .fc2-open{display:flex;gap:10px;flex:1;min-width:0;text-align:left;align-items:center}
 .fc2-grid .fc2-row{padding:0;overflow:hidden;align-items:stretch}
@@ -398,4 +467,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
 .fc2-text{display:grid;gap:2px;min-width:0}
 .fc2-text b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fc2-text small{color:var(--ui-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code-badge{display:inline-block;padding:0 6px;margin-right:2px;border-radius:5px;background:color-mix(in oklab,var(--ui-primary) 18%,transparent);color:var(--ui-primary);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em;cursor:copy}
+.people{display:flex;align-items:center;gap:10px}.people .seller{flex-shrink:0;max-width:40%;overflow:hidden;text-overflow:ellipsis}
+.actors{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;color:#f472b6;font-weight:700}.actors .actor{cursor:pointer;white-space:nowrap}.actors .actor:hover{text-decoration:underline}.actors .more{color:var(--ui-text-muted);font-weight:400;white-space:nowrap}
 </style>

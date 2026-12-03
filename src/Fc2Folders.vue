@@ -4,6 +4,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { editTaps } from './vault-client'
 import MetaTubeSettings from './MetaTubeSettings.vue'
 const toast = useToast()
+// db: DB 모드의 DB 제작 폴더(라이브러리에 안 보이고 스캔만, docs/fc2-db-mode-plan.md)
+const props = defineProps<{ db?: boolean }>()
+const dq = props.db ? '?db=1' : ''
 
 type Root = { id?: number; name: string; path: string; enabled: boolean; scannedAt?: number | null; files?: number; coded?: number; noCode?: number; size?: number; gone?: number; readonly?: boolean | null }
 type Scan = { orphans?: { id: string; code: string | null; title: string | null }[]; probed: number; probe_total: number; running: boolean; created?: number; root: string | null; files: number; finished_at: number | null; errors: string[] }
@@ -26,7 +29,7 @@ const when = (ms?: number | null) => ms ? new Date(ms).toLocaleString() : '아�
 
 async function errorOf(r: Response) { try { return (await r.json()).error || '실패했습니다.' } catch { return '실패했습니다.' } }
 async function load(force = false) {
-  const r = await fetch('/api/fc2/summary')
+  const r = await fetch(`/api/fc2/summary${dq}`)
   if (!r.ok) return
   const s = await r.json()
   if (force || !dirty.value) { roots.value = s.roots; saved.value = JSON.stringify(s.roots.map(plain)) }
@@ -41,7 +44,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 async function save() {
   busy.value = true; message.value = ''
   try {
-    const r = await fetch('/api/fc2/roots', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(roots.value.map(plain)) })
+    const r = await fetch(`/api/fc2/roots${dq}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(roots.value.map(plain)) })
     if (!r.ok) throw new Error(await errorOf(r))
     await load(true)
     failed.value = false; message.value = '저장했습니다.'
@@ -51,7 +54,7 @@ async function save() {
 async function startScan() {
   busy.value = true; message.value = ''
   try {
-    const r = await fetch('/api/fc2/scan', { method: 'POST' })
+    const r = await fetch(`/api/fc2/scan${dq}`, { method: 'POST' })
     if (!r.ok) throw new Error(await errorOf(r))
     await load()
   } catch (e) { failed.value = true; message.value = e instanceof Error ? e.message : '스캔을 시작하지 못했습니다.' }
@@ -99,7 +102,8 @@ async function trashOrphans() {
 
 <template>
   <section class="fc2-folders" aria-labelledby="fc2-folders-title">
-    <h3 id="fc2-folders-title">FC2 영상 폴더</h3>
+    <h3 id="fc2-folders-title">{{ db ? 'DB 제작 폴더' : 'FC2 영상 폴더' }}</h3>
+    <p v-if="db" class="auth-help">여기 넣은 폴더는 라이브러리에 안 보이고 스캔해서 DB(품번·코덱·작품 정보)만 미리 만듭니다. 나중에 같은 경로를 설정 › FC2 › 영상 폴더에 넣으면 만들어 둔 DB를 그대로 가져갑니다.</p>
     <p class="auth-help">서버가 이 폴더들을 <b>읽기만</b> 합니다(파일을 만들거나 옮기거나 지우지 않음). Docker에서는 영상 폴더를 읽기 전용(<code>:ro</code>)으로 연결하세요.</p>
     <ol class="root-list">
       <li v-for="(root, i) in roots" :key="root.id ?? `new-${i}`">
@@ -121,7 +125,7 @@ async function trashOrphans() {
     <div class="root-actions">
       <UButton type="button" variant="soft" icon="i-lucide-plus" :disabled="busy || roots.length >= 20" @click="add">폴더 추가</UButton>
       <UButton type="button" :disabled="busy || !dirty" @click="save">저장</UButton>
-      <UButton type="button" variant="outline" color="neutral" icon="i-lucide-refresh-cw" :loading="scan?.running" :disabled="busy || dirty || scan?.running || !roots.length" @click="startScan">스캔</UButton>
+      <UButton type="button" variant="outline" color="neutral" icon="i-lucide-refresh-cw" :loading="scan?.running" :disabled="busy || dirty || scan?.running || !roots.length" @click="startScan">{{ db ? 'DB 스캔' : '스캔' }}</UButton>
     </div>
     <p v-if="message" :role="failed ? 'alert' : 'status'" class="auth-help">{{ message }}</p>
     <p v-if="scan?.running" role="status" class="auth-help">스캔 중 · {{ scan.root }} · 영상 {{ scan.files.toLocaleString() }}개 읽음<template v-if="scan.probe_total"> · 코덱 {{ scan.probed.toLocaleString() }}/{{ scan.probe_total.toLocaleString() }}</template></p>
@@ -138,7 +142,7 @@ async function trashOrphans() {
       <summary>품번을 못 찾은 파일 {{ noCode.length >= 500 ? '500개 이상' : noCode.length + '개' }}</summary>
       <ul><li v-for="f in noCode" :key="f.root + f.path"><span class="root-name">{{ f.root }}</span> {{ f.path }}</li></ul>
     </details>
-    <MetaTubeSettings />
+    <MetaTubeSettings v-if="!db" />
 
     <UModal :open="!!picker" title="서버 폴더 선택" description="서버(컨테이너)가 보는 폴더입니다. 폴더 이름만 읽습니다." @update:open="v => { if (!v) picker = undefined }">
       <template #body>

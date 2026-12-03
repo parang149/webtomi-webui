@@ -6,7 +6,7 @@ import StatusCheck from './StatusCheck.vue'
 import { kindColor } from './type-colors'
 import { tagClass, tagDescription, tagKey } from './tag-descriptions'
 import type { GalleryTag, ReadBadge } from './GalleryDetail.vue'
-const props = defineProps<{ layout: 'grid' | 'list'; title: string; cover?: string; placeholder?: string; downloaded?: boolean; info: string; id?: string | number | null; kind?: string | null; badge?: ReadBadge | null; rating?: number | null; artists?: string[]; groups?: string[]; tags?: GalleryTag[]; date?: string }>()
+const props = defineProps<{ layout: 'grid' | 'list'; title: string; cover?: string; placeholder?: string; downloaded?: boolean; info: string; id?: string | number | null; kind?: string | null; badge?: ReadBadge | null; rating?: number | null; artists?: string[]; groups?: string[]; tags?: GalleryTag[]; date?: string; selectable?: boolean; selected?: boolean; fav?: boolean }>()
 const emit = defineEmits<{ detail: []; coverError: [string] }>()
 const TAG_PREVIEW = 4
 const expanded = ref(false), coverFailed = ref(false)
@@ -32,14 +32,15 @@ const gridUi = { root: 'flex flex-col', body: 'flex-1 flex flex-col p-2.5 sm:p-4
 </script>
 
 <template>
-  <UCard :ui="layout === 'list' ? listUi : gridUi">
+  <UCard :ui="layout === 'list' ? listUi : gridUi" :class="{ 'card-selected': selectable && selected }">
     <UButton variant="ghost" color="neutral" class="cover-link" :aria-label="`${title} 상세 보기`" @click="emit('detail')">
       <img v-if="cover && !coverFailed" :src="coverSrc" alt="" loading="lazy" referrerpolicy="no-referrer" @error="coverLoadFailed">
       <span v-else :class="{ 'format-placeholder': placeholder }">{{ placeholder || '표지 없음' }}</span>
       <StatusCheck v-if="downloaded" overlay label="다운로드 완료" />
+      <span v-if="selectable" class="select-mark" :class="{ on: selected }" aria-hidden="true"><UIcon v-if="selected" name="i-lucide-check" /></span>
     </UButton>
     <div class="result-body">
-      <h3><UButton variant="link" color="neutral" class="title-link p-0 text-base sm:text-lg font-bold text-highlighted" @click="emit('detail')">{{ title }}</UButton></h3>
+      <h3><UButton variant="link" color="neutral" class="title-link p-0 text-base sm:text-lg font-bold text-highlighted" @click="emit('detail')">{{ title }}</UButton><span v-if="fav" class="card-fav" title="즐겨찾기">♥</span></h3>
       <small>{{ info }} <UBadge v-if="kind" class="kind" :color="kindColor(kind)" variant="soft" size="sm">{{ kind }}</UBadge> <UBadge v-if="badge" class="kind" :color="badge.color" variant="soft" size="sm">{{ badge.label }}</UBadge><span v-if="rating != null" class="rating"> ★ {{ rating }}</span></small>
       <div v-if="id" class="meta-row"><span class="meta-label">ID</span><div><CopyValue :value="String(id)" /></div></div>
       <div v-if="artists?.length" class="meta-row"><span class="meta-label">작가</span><div><CopyValue v-for="artist in artists" :key="artist" :value="artist" /></div></div>
@@ -52,9 +53,15 @@ const gridUi = { root: 'flex flex-col', body: 'flex-1 flex flex-col p-2.5 sm:p-4
         <UButton v-if="!expanded && tags.length > TAG_PREVIEW" variant="ghost" color="neutral" size="xs" @click="expanded = true">+{{ tags.length - TAG_PREVIEW }}개 더</UButton>
       </div></div>
       <slot name="notice" />
-      <div class="result-foot"><small v-if="date">{{ date }}</small><div class="result-actions"><slot /></div></div>
+      <div class="result-foot"><small v-if="date">{{ date }}</small><div v-if="!selectable" class="result-actions"><slot /></div></div>
     </div>
   </UCard>
 </template>
 
 <style src="./search-results.css"></style>
+<style>
+.card-selected{outline:2px solid var(--ui-primary);outline-offset:-2px}
+.select-mark{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:999px;border:2px solid #fff;background:rgb(0 0 0 / .45);display:grid;place-items:center;color:#fff;font-size:16px}
+.select-mark.on{background:var(--ui-primary);border-color:var(--ui-primary)}
+.card-fav{margin-left:4px;color:#f43f5e;font-size:.9rem}
+</style>

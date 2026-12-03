@@ -27,6 +27,8 @@ import { readingHistory } from './reading-history'
 import { ehentaiCover } from './ehentai-cover'
 import GalleryCard from './GalleryCard.vue'
 import GalleryDetail from './GalleryDetail.vue'
+import SearchFavChips from './SearchFavChips.vue'
+import { anyFav, ehentaiEntry, ehentaiFav, ehentaiTerm, loadGalleryFavs, type GalleryFav } from './gallery-fav'
 import { infoCacheMode } from './info-cache'
 
 const props = defineProps<{ localCovers?: Map<string, string>; openLocal?: (id: number) => boolean; detailItem?: EhentaiGallery; readerDetail?: boolean; downloadedIds: Set<number> }>()
@@ -184,7 +186,21 @@ async function refreshDownloads() {
     }
   }
 }
-async function download(item: EhentaiGallery) {
+// 선택 모드: 고른 작품(토큰 필요해 항목째 보관)은 페이지를 넘겨도 유지, 한 번에 받기
+const selecting = ref(false), picked = ref(new Map<number, EhentaiGallery>()), bulk = ref(false)
+function toggleSelect(item: EhentaiGallery) { const m = new Map(picked.value); if (!m.delete(item.id)) m.set(item.id, item); picked.value = m }
+function selectPage() { const m = new Map(picked.value); for (const i of result.value?.items ?? []) m.set(i.id, i); picked.value = m }
+function selectNew() { const m = new Map(picked.value); for (const i of result.value?.items ?? []) if (!isDownloaded(i.id) && !isDownloading(i.id)) m.set(i.id, i); picked.value = m }
+function endSelect() { selecting.value = false; picked.value = new Map() }
+async function downloadSelected() {
+  const items = [...picked.value.values()].filter(i => !isDownloaded(i.id) && !isDownloading(i.id))
+  if (!items.length) { notify('download', '새로 받을 작품이 없습니다.'); return }
+  bulk.value = true
+  try { for (const i of items) await download(i, true) } finally { bulk.value = false }
+  notify('download', `${items.length}개를 다운로드에 등록했습니다.`)
+  endSelect()
+}
+async function download(item: EhentaiGallery, quiet = false) {
   if (submittingDownload.value !== undefined || isDownloaded(item.id) || isDownloading(item.id)) return
   submittingDownload.value = item.id
   delete downloadError.value[item.id]
@@ -197,7 +213,7 @@ async function download(item: EhentaiGallery) {
     if (!response.ok) throw new Error()
     downloadStatus.value[item.id] = (await response.json()).status
     if (downloadStatus.value[item.id] === 'completed') emit('libraryChanged')
-    else notify('download', '다운로드를 추가했습니다.')
+    else if (!quiet) notify('download', '다운로드를 추가했습니다.')
     clearTimeout(downloadTimer)
     downloadTimer = setTimeout(refreshDownloads, 1000)
   } catch { downloadError.value[item.id] = '다운로드 작업을 등록하지 못했습니다.' }
@@ -205,6 +221,17 @@ async function download(item: EhentaiGallery) {
 }
 
 let submitted = new URLSearchParams()
+// 즐겨찾기(docs/hitomi-favorites-plan.md): 검색어의 ns:이름 조각 ↔ 즐겨찾기
+void loadGalleryFavs()
+const queryTerms = computed(() => query.value.match(/-?\w+:"[^"]*"|\S+/g) ?? [])
+const favApplied = computed(() => queryTerms.value.filter(t => !t.startsWith('-')).map(ehentaiFav).filter((f): f is GalleryFav => !!f))
+const sameFav = (a: GalleryFav | null, f: GalleryFav) => !!a && a.kind === f.kind && a.name === f.name
+const favOn = (f: GalleryFav) => queryTerms.value.some(t => sameFav(ehentaiFav(t), f))
+function favToggle(f: GalleryFav) {
+  query.value = favOn(f) ? queryTerms.value.filter(t => !sameFav(ehentaiFav(t), f)).join(' ') : [query.value.trim(), ehentaiTerm(f)].filter(Boolean).join(' ')
+  void search()
+}
+const favOf = (item: EhentaiGallery) => anyFav(ehentaiEntry(item.tags, item.uploader))
 async function search(cursor?: number, previous = false) {
   if (busy.value) return
   const filters = cursor === undefined
@@ -278,17 +305,19 @@ async function search(cursor?: number, previous = false) {
           {{ category.name }}
         </UButton>
       </fieldset>
+      <SearchFavChips :applied="favApplied" :on="favOn" @toggle="favToggle" />
     </form>
 
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="readerError && !detailItem" role="alert">{{ readerError }}</p>
     <template v-if="result">
       <div ref="resultsStart" class="toolbar">
-        <p aria-live="polite">{{ result.items.length ? '검색 결과 ' + result.items.length + '건' : '표시할 작품이 없습니다.' }}</p>
+        <div class="select-tools"><UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" :disabled="bulk" @click="selecting ? endSelect() : selecting = true">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton><p aria-live="polite">{{ result.items.length ? '검색 결과 ' + result.items.length + '건' : '표시할 작품이 없습니다.' }}</p></div>
         <ViewToggle v-model="layout" label="E-Hentai 결과 보기 방식" />
       </div>
+      <div v-if="selecting" class="select-bar"><UButton size="sm" variant="soft" color="neutral" @click="selectPage">이 페이지 전체</UButton><UButton size="sm" variant="soft" color="neutral" @click="selectNew">받지 않은 것 전체</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!picked.size" @click="picked = new Map()">해제</UButton><UButton size="sm" icon="i-lucide-download" :loading="bulk" :disabled="!picked.size" @click="downloadSelected">선택한 것 받기</UButton></div>
       <div class="results" :class="{ 'results-list': layout === 'list' }" :aria-busy="busy">
-        <GalleryCard v-for="item in result.items" :key="item.url" :layout="layout" :title="item.title" :cover="localCovers?.get(`ehentai:${item.id}`) ?? (item.thumb ? ehentaiCover(item.thumb) : '')" :downloaded="isDownloaded(item.id)" :id="item.id" :info="item.pages ? `${item.pages}페이지` : ''" :kind="item.category" :rating="item.rating" :tags="item.tags" :date="item.posted ? `업로드 ${item.posted}` : ''" @detail="emit('detail', item)">
+        <GalleryCard v-for="item in result.items" :key="item.url" :layout="layout" :title="item.title" :cover="localCovers?.get(`ehentai:${item.id}`) ?? (item.thumb ? ehentaiCover(item.thumb) : '')" :downloaded="isDownloaded(item.id)" :id="item.id" :info="item.pages ? `${item.pages}페이지` : ''" :kind="item.category" :rating="item.rating" :tags="item.tags" :date="item.posted ? `업로드 ${item.posted}` : ''" :selectable="selecting" :selected="picked.has(item.id)" :fav="favOf(item)" @detail="selecting ? toggleSelect(item) : emit('detail', item)">
           <template #notice><p v-if="downloadError[item.id]" role="alert">{{ downloadError[item.id] }}</p></template>
                 <UButton class="read-button" :disabled="opening" @click="openReader(item)">{{ readLabel(item) }}</UButton>
                 <UButton variant="outline" color="neutral" :disabled="submittingDownload !== undefined || isDownloaded(item.id) || isDownloading(item.id)" @click="download(item)">{{ downloadLabel(item.id) }}</UButton>
@@ -320,6 +349,7 @@ async function search(cursor?: number, previous = false) {
 </template>
 
 <style scoped>
+.select-tools{display:flex;align-items:center;gap:8px}.select-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
 .eh-form{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.eh-form .primary-button{justify-content:center}
 .keyword{flex:1;min-width:200px}
 .check{display:flex;align-items:center;gap:8px;height:2.25rem}

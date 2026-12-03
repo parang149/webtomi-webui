@@ -6,10 +6,11 @@ import { trackLibraryTask } from './organize-job'
 import { computed, onMounted, ref } from 'vue'
 import MaintenancePane from './MaintenancePane.vue'
 import ToonOrigins from './ToonOrigins.vue'
-import Fc2Folders from './Fc2Folders.vue'
+import { redditStatus } from './reddit-client'
 
 const props = defineProps<{ section: 'download' | 'library' | 'cache' | 'network' }>()
 const emit = defineEmits<{ libraryChanged: []; organize: [string, boolean, number] }>()
+const siteProxy = computed(() => { const p = redditStatus.value?.proxy; return !!(p?.enabled && (p.targets?.hitomi || p.targets?.ehentai || p.targets?.comics)) })
 const policyHelp: Record<string, string> = {
   current: '작품 2개를 동시에 받고, 실패한 페이지는 짧게 최대 3번 시도합니다.',
   desktop: '작품 2개, 작품당 4페이지를 동시에 받고, 일시적 오류는 약 1초 간격으로 최대 20번 다시 시도합니다.',
@@ -212,7 +213,8 @@ onMounted(() => run(load))
         <option value="adguard">AdGuard (DoH, 필터링 없음)</option>
       </CompareSelect></label>
       <p class="auth-help">Cloudflare, Google, AdGuard를 선택하면 DNS over HTTPS(DoH)를 사용합니다.</p>
-      <label class="checkbox"><USwitch v-model="settings.preferences.network.split_tls" />HTTPS 연결 호환 모드</label>
+      <label class="checkbox"><USwitch v-model="settings.preferences.network.split_tls" :disabled="siteProxy && !settings.preferences.network.split_tls" />HTTPS 연결 호환 모드</label>
+      <p v-if="siteProxy && !settings.preferences.network.split_tls" class="auth-help">VPN 프록시가 Hitomi·E-Hentai·만화에 적용 중이라 켤 수 없습니다. 아래 VPN 프록시에서 해당 체크를 끄면 사용할 수 있습니다.</p>
       <p class="auth-help">HTTPS 연결이 시작 단계에서 끊길 때 사용하세요. 저장하면 새 외부 요청부터 적용됩니다.</p>
       <label>이미지 요청 규칙<CompareSelect v-model="settings.preferences.network.image_policy">
         <option value="current">기본</option>
@@ -220,7 +222,7 @@ onMounted(() => run(load))
         <option value="safe">안전 (느림)</option>
       </CompareSelect></label>
       <p class="auth-help">{{ policyHelp[settings.preferences.network.image_policy] }} 거부가 반복되면 다운로드 이미지 요청을 40초~1분30초 쉬었다가 자동으로 이어받습니다. 표지와 바로 읽기는 쉬지 않습니다.</p>
-      <RedditProxySettings />
+      <RedditProxySettings :split-tls="settings.preferences.network.split_tls" />
       <ToonOrigins site="toon" label="일일툰" example="103.204.13.68:8904" />
       <ToonOrigins site="wolf" label="늑대툰" example="wfwf540.com" />
     </template>
@@ -277,7 +279,6 @@ onMounted(() => run(load))
           <UButton type="button" :disabled="!folders || pickerLoading" @click="selectFolder">이 폴더 선택</UButton>
         </template>
       </UModal>
-      <Fc2Folders />
     </template>
     <template v-else-if="cacheConfig">
       <div class="cache-sources" role="group" aria-label="온라인 읽기 캐시 출처">

@@ -16,6 +16,8 @@ import { excludeGayTagsDefault, filterLayout } from './search-appearance'
 import { scrollToSearchResults } from './search-scroll'
 import ViewToggle from './ViewToggle.vue'
 import { buildQuery, defaultLanguage, emptyFilters, languages } from './search-filters'
+import SearchFavChips from './SearchFavChips.vue'
+import { anyFav, loadGalleryFavs, tagName, type GalleryFav } from './gallery-fav'
 const layout = ref<'grid' | 'list'>(localStorage.getItem('search-layout') === 'list' ? 'list' : 'grid')
 watch(layout, value => localStorage.setItem('search-layout', value))
 const props = defineProps<{ downloadedIds: Set<number>; localCovers?: Map<string, string>; detailItem: Gallery | null; readerDetail?: boolean }>()
@@ -73,6 +75,19 @@ function setAdvancedOpen(open: boolean) {
   advancedOpen.value = open
 }
 const activeField = ref<typeof fields[number]['key']>()
+// 즐겨찾기(docs/hitomi-favorites-plan.md): 조건 칸 값 ↔ 즐겨찾기 이름
+void loadGalleryFavs()
+const favName = (key: string, term: string) => term.replace(new RegExp('^(' + key + '|tag):'), '').replace(/_/g, ' ').trim()
+const favApplied = computed<GalleryFav[]>(() => fields.flatMap(field => filters.value[field.key].filter(t => !t.startsWith('-')).map(t => ({ kind: field.key, name: favName(field.key, t) }))))
+const favOn = (f: GalleryFav) => f.kind !== 'uploader' && filters.value[f.kind].some(t => !t.startsWith('-') && favName(f.kind, t) === f.name)
+function favToggle(f: GalleryFav) {
+  if (f.kind === 'uploader') return
+  const k = f.kind, on = favOn(f)
+  filters.value = { ...filters.value, [k]: on ? filters.value[k].filter(t => t.startsWith('-') || favName(k, t) !== f.name) : [...filters.value[k], f.name] }
+  formVersion.value++
+  void search(1, true)
+}
+const favOf = (item: Gallery) => anyFav({ artist: item.artists ?? [], group: item.groups ?? [], series: item.series ?? [], character: item.characters ?? [], tag: (item.tags ?? []).map(tagName) })
 const applied = computed(() => fields.flatMap(field =>
   filters.value[field.key].map(term => ({
     ...field, term, excluded: term.startsWith('-'),
@@ -150,7 +165,21 @@ function pollDownloads() {
   }, 2000)
 }
 onUnmounted(() => { unmounted = true; clearTimeout(pollTimer) })
-async function download(id: number) {
+// 선택 모드: 고른 작품은 페이지를 넘겨도 유지, 한 번에 받기
+const selecting = ref(false), picked = ref(new Set<number>()), bulk = ref(false)
+function toggleSelect(id: number) { const s = new Set(picked.value); if (!s.delete(id)) s.add(id); picked.value = s }
+function selectPage() { const s = new Set(picked.value); for (const i of result.value?.items ?? []) s.add(i.id); picked.value = s }
+function selectNew() { const s = new Set(picked.value); for (const i of result.value?.items ?? []) if (!props.downloadedIds.has(i.id) && !pending.value.has(i.id)) s.add(i.id); picked.value = s }
+function endSelect() { selecting.value = false; picked.value = new Set() }
+async function downloadSelected() {
+  const ids = [...picked.value].filter(id => !props.downloadedIds.has(id) && !pending.value.has(id))
+  if (!ids.length) { notify('download', '새로 받을 작품이 없습니다.'); return }
+  bulk.value = true
+  try { for (const id of ids) await download(id, true) } finally { bulk.value = false }
+  notify('download', `${ids.length}개를 다운로드에 등록했습니다.`)
+  endSelect()
+}
+async function download(id: number, quiet = false) {
   if (props.downloadedIds.has(id) || pending.value.has(id)) return
   downloading.value = id
   try {
@@ -162,7 +191,7 @@ async function download(id: number) {
       emit('libraryChanged')
     } else {
       notices.value[id] = '다운로드에 등록했습니다.'
-      notify('download', '다운로드를 추가했습니다.')
+      if (!quiet) notify('download', '다운로드를 추가했습니다.')
       pending.value.add(id)
       pollDownloads()
     }
@@ -231,6 +260,7 @@ async function search(page = 1, fresh = false) {
           </UButton>
         </div>
       </div>
+      <SearchFavChips :applied="favApplied" :on="favOn" no-uploader @toggle="favToggle" />
     </form>
     <component :is="compact ? 'details' : 'div'" :class="{ 'search-help': compact }">
       <summary v-if="compact">검색 도움말 · 적용 검색식</summary>
@@ -240,11 +270,12 @@ async function search(page = 1, fresh = false) {
     <form class="id-search" @submit.prevent="lookup"><label>작품 ID로 찾기<UInput v-model="comicId" inputmode="numeric" pattern="[0-9]+" placeholder="예: 1234567" /></label><UButton type="submit" variant="outline" color="neutral" :disabled="busy || !comicId">ID 조회</UButton></form>
     <p v-if="error" role="alert">{{ error }}</p>
     <div v-if="result" aria-live="polite">
-      <div ref="resultsStart" class="result-toolbar"><p>{{ result.total.toLocaleString() }}개 · {{ result.page }}페이지</p><ViewToggle v-model="layout" label="검색 결과 표시 방식" /></div>
+      <div ref="resultsStart" class="result-toolbar"><div class="select-tools"><UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" :disabled="bulk" @click="selecting ? endSelect() : selecting = true">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton><p>{{ result.total.toLocaleString() }}개 · {{ result.page }}페이지</p></div><ViewToggle v-model="layout" label="검색 결과 표시 방식" /></div>
+      <div v-if="selecting" class="select-bar"><UButton size="sm" variant="soft" color="neutral" @click="selectPage">이 페이지 전체</UButton><UButton size="sm" variant="soft" color="neutral" @click="selectNew">받지 않은 것 전체</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!picked.size" @click="picked = new Set()">해제</UButton><UButton size="sm" icon="i-lucide-download" :loading="bulk" :disabled="!picked.size" @click="downloadSelected">선택한 것 받기</UButton></div>
       <p v-if="result.failed_ids.length" role="status">일부 작품 정보를 불러오지 못했습니다 ({{ result.failed_ids.length }}개). 다시 검색해 주세요.</p>
       <p v-if="!result.total">검색 결과가 없습니다.</p>
       <div class="results" :class="{ 'results-list': layout === 'list' }">
-        <GalleryCard v-for="item in result.items" :key="item.id" :layout="layout" :title="item.title" :cover="localCovers?.get(`hitomi:${item.id}`) ?? `/api/galleries/${item.id}/cover`" :downloaded="downloadedIds.has(item.id)" :id="item.id" :info="`${item.language || '언어 정보 없음'} · ${item.pages}페이지`" :kind="item.kind" :badge="readBadge(item.id,item.pages,true)" :artists="item.artists" :groups="item.groups" :tags="item.tags" :date="uploadDate(item.date) ? `업로드 ${uploadDate(item.date)}` : ''" @detail="emit('detail', item)">
+        <GalleryCard v-for="item in result.items" :key="item.id" :layout="layout" :title="item.title" :cover="localCovers?.get(`hitomi:${item.id}`) ?? `/api/galleries/${item.id}/cover`" :downloaded="downloadedIds.has(item.id)" :id="item.id" :info="`${item.language || '언어 정보 없음'} · ${item.pages}페이지`" :kind="item.kind" :badge="readBadge(item.id,item.pages,true)" :artists="item.artists" :groups="item.groups" :tags="item.tags" :date="uploadDate(item.date) ? `업로드 ${uploadDate(item.date)}` : ''" :selectable="selecting" :selected="picked.has(item.id)" :fav="favOf(item)" @detail="selecting ? toggleSelect(item.id) : emit('detail', item)">
           <template #notice><p v-if="notices[item.id]" role="status">{{ notices[item.id] }}</p></template>
           <UButton class="read-button" @click="emit('read', item)" :disabled="!item.pages">{{ record(item.id,true) ? '이어 읽기' : '읽기' }}</UButton><UButton variant="outline" color="neutral" :disabled="downloading !== null || downloadedIds.has(item.id) || pending.has(item.id)" @click="download(item.id)">{{ downloadedIds.has(item.id) ? (layout === 'list' ? '완료' : '다운로드 완료') : downloading === item.id ? '등록 중…' : pending.has(item.id) ? (layout === 'list' ? '받는 중' : '다운로드 중') : (layout === 'list' ? '받기' : '다운로드') }}</UButton><UButton variant="outline" color="neutral" @click="markReading(item.id,readState(item.id,item.pages,true) !== 'read',true).catch(() => notices[item.id] = '상태 변경 실패')">{{ readState(item.id,item.pages,true) === 'read' ? (layout === 'list' ? '안 읽음' : '안 읽음으로 변경') : (layout === 'list' ? '읽음' : '읽음으로 표시') }}</UButton>
         </GalleryCard>
@@ -289,6 +320,6 @@ async function search(page = 1, fresh = false) {
 
 
 <style scoped>
-.result-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}.work-types{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:8px 0 0;border:0;min-width:0}.work-types legend{font-size:14px}.metadata-values{display:flex;flex-wrap:wrap;gap:4px}.kind{font-size:12px}@media(max-width:520px){.result-toolbar{align-items:start;font-size:13px}.results-list .tags{max-height:120px;overflow:auto}}
+.select-tools{display:flex;align-items:center;gap:8px}.select-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}.result-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px}.work-types{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:8px 0 0;border:0;min-width:0}.work-types legend{font-size:14px}.metadata-values{display:flex;flex-wrap:wrap;gap:4px}.kind{font-size:12px}@media(max-width:520px){.result-toolbar{align-items:start;font-size:13px}.results-list .tags{max-height:120px;overflow:auto}}
 </style>
 

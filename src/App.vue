@@ -24,6 +24,10 @@ import RedditPane from './RedditPane.vue'
 import Fc2Library from './Fc2Library.vue'
 import { loadReddit, redditStatus } from './reddit-client'
 import TapsPane from './TapsPane.vue'
+import GalleryFacetBar from './GalleryFacetBar.vue'
+import FilterFold from './FilterFold.vue'
+import { anyFav, loadGalleryFavs, tagName, type GalleryEntry } from './gallery-fav'
+import { emptyFilters, type Filters } from './search-filters'
 import { vaultSettings, tapsEnabled } from './vault-client'
 const emit = defineEmits<{ reading: [boolean] }>()
 const props = defineProps<{ libraryRevision: number; workRevision: number }>()
@@ -33,7 +37,7 @@ const menu = [
   { id: 'toon', label: '만화', icon: '' },
   { id: 'downloads', label: '작업', icon: 'M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4' },
   { id: 'reddit', label: 'Reddit', icon: 'M4 4h16v16H4zM8 14l3-3 3 3 2-2 4 4' },
-  { id: 'taps', label: 'TAPS', icon: 'M3 5h18v14H3zM3 15l5-5 4 4 3-3 6 6M15 9h.01' },
+  { id: 'taps', label: 'TAPS', icon: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18' },
   { id: 'library', label: '라이브러리', icon: 'M4 4h4v16H4zm5 0h4v16H9zm6 1 4-1 4 15-4 1z' },
   { id: 'history', label: '읽기 기록', icon: 'M3 12a9 9 0 1 0 2-6M3 3v5h5m4-1v5l3 2' },
 ] as const
@@ -195,6 +199,9 @@ const readingFilter = storedOption('library-reading-filter', ['all', 'unread', '
 const sort = storedOption('library-sort', ['title', 'recent', 'artist', 'download'], 'title')
 const sortDirection = storedOption('library-sort-direction', ['asc', 'desc'], 'asc')
 const libraryLayout = storedOption('library-layout', ['grid', 'list'], 'grid')
+// 라이브러리 선택(동작은 나중에): 출처·필터를 바꿔도 유지
+const libSelecting = ref(false), libPicked = ref(new Set<string>())
+function toggleLib(id: string) { const s = new Set(libPicked.value); if (!s.delete(id)) s.add(id); libPicked.value = s }
 const { shown: shownBooks, more: moreBooks, sentinel: bookSentinel } = useIncremental(() => visible.value, () => [filter.value, librarySource.value, readingFilter.value, sort.value, sortDirection.value, libraryLayout.value])
 watch(libraryLayout, () => scrollToControls('.library-filters'))
 // Language and pages; the detail also lists file formats.
@@ -229,8 +236,21 @@ async function refreshXml(book: Book) {
   } finally { xmlRefreshing.value = false }
 }
 watch(sort, value => { sortDirection.value = value === 'recent' || value === 'download' ? 'desc' : 'asc' })
+// 라이브러리 즐겨찾기 필터(docs/hitomi-favorites-plan.md)
+const libFacet = ref<Filters>(emptyFilters())
+const entryCache = new WeakMap<Book, GalleryEntry>()
+function entryOf(book: Book): GalleryEntry {
+  let e = entryCache.get(book)
+  if (!e) { const m = book.metadata; e = { artist: m?.artists ?? [], group: m?.groups ?? [], series: m?.parodys ?? [], character: m?.characters ?? [], tag: (m?.tags ?? []).map(tagName), uploader: m?.uploader ?? null }; entryCache.set(book, e) }
+  return e
+}
+const facetOn = computed(() => librarySource.value === 'all' || librarySource.value === 'hitomi' || librarySource.value === 'ehentai')
+const facetList = computed(() => libraryBooks.value.filter(book => !/^(toon|wolf)-series:/.test(book.id) && (librarySource.value === 'all' || librarySource.value === bookSource(book))).map(entryOf))
+const facetActive = computed(() => (Object.values(libFacet.value) as string[][]).reduce((n, v) => n + v.length, 0))
+const facetOk = (book: Book) => !facetOn.value || !facetActive.value || (Object.entries(libFacet.value) as [keyof Filters, string[]][]).every(([k, vs]) => vs.every(v => entryOf(book)[k].includes(v)))
 const visible = computed(() => {
   const items = libraryBooks.value.filter(book =>
+    facetOk(book) &&
     (librarySource.value === 'all' || librarySource.value === bookSource(book))
     && searchText(book).includes(filter.value.toLowerCase())
     && (readingFilter.value === 'all' || readState(book.id, book.pages) === readingFilter.value))
@@ -393,6 +413,7 @@ watch(() => props.workRevision, () => {
 })
 let libraryEvents: EventSource | undefined
 onMounted(() => {
+  void loadGalleryFavs()
   libraryEvents = new EventSource('/api/library/events')
   libraryEvents.addEventListener('library-changed', () => void refresh())
   previousRestoration = history.scrollRestoration
@@ -434,7 +455,7 @@ onUnmounted(() => {
         <ul ref="navList" class="main-nav-list" :class="{ 'fade-left': navEdges.left, 'fade-right': navEdges.right }" @scroll.passive="updateNavEdges" @pointerdown="navPointerDown" @pointermove="navPointerMove" @pointerup="navPointerUp" @pointercancel="navDrag = null">
         <li v-for="item in menu.filter(item => item.id !== 'ehentai' && item.id !== 'toon' && (item.id !== 'reddit' || redditStatus?.config.enabled) && (item.id !== 'taps' || tapsEnabled))" :key="item.id">
           <UButton type="button" size="sm" class="sm:h-12 sm:text-base sm:font-semibold" :variant="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon')) ? 'soft' : 'ghost'" :color="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon')) ? 'primary' : 'neutral'" :aria-current="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon')) ? 'page' : undefined" @click="changeTab(item.id)">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="item.icon"/></svg>
+          <img v-if="item.id === 'reddit'" src="/reddit-favicon.png" width="19" height="19" alt="" aria-hidden="true" class="menu-favicon"><svg v-else viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="item.icon"/></svg>
           {{ item.label }}
         </UButton>
         </li>
@@ -477,14 +498,16 @@ onUnmounted(() => {
       <template v-if="librarySource !== 'reddit' && librarySource !== 'fc2'">
       <label>라이브러리 검색<UInput v-model="filter" type="search" placeholder="제목·ID·작가·태그로 찾기" />
 </label>
-      <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<AppSelect v-model="sort" label="정렬" :options="[{'value': 'title', 'label': '제목순'}, {'value': 'recent', 'label': '읽은 날짜'}, {'value': 'artist', 'label': '작가순'}, {'value': 'download', 'label': '받은 날짜'}]" /></label><label>방향<AppSelect v-model="sortDirection" label="방향" :options="[{'value': 'asc', 'label': '오름차순'}, {'value': 'desc', 'label': '내림차순'}]" /></label><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div>
+      <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<AppSelect v-model="sort" label="정렬" :options="[{'value': 'title', 'label': '제목순'}, {'value': 'recent', 'label': '읽은 날짜'}, {'value': 'artist', 'label': '작가순'}, {'value': 'download', 'label': '받은 날짜'}]" /></label><label>방향<AppSelect v-model="sortDirection" label="방향" :options="[{'value': 'asc', 'label': '오름차순'}, {'value': 'desc', 'label': '내림차순'}]" /></label><div class="library-view-row"><UButton size="sm" color="neutral" :variant="libSelecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="libSelecting = !libSelecting; libPicked = new Set()">{{ libSelecting ? `${libPicked.size}개 선택` : '선택' }}</UButton><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div></div>
+      <FilterFold v-if="facetOn" class="library-facet" storage-key="library-facet-open" label="작가·태그 필터" :active="facetActive"><GalleryFacetBar v-model="libFacet" :list="facetList" storage-key="library-facet" /></FilterFold>
+      <div v-if="libSelecting" class="library-select-bar"><UButton size="sm" variant="soft" color="neutral" @click="libPicked = new Set(visible.map(b => b.id))">전체 선택 ({{ visible.length }})</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!libPicked.size" @click="libPicked = new Set()">해제</UButton></div>
       <p v-if="error || historyError" role="alert">{{ error || historyError }}</p>
       <section class="results library-results" :class="{ 'results-list': libraryLayout === 'list' }">
         <template v-for="book in shownBooks" :key="book.id">
-        <GalleryCard v-if="/^(toon|wolf)-series:/.test(book.id)" :layout="libraryLayout" :title="book.title" :cover="toonLocalSeries[book.metadata!.source as ComicSite].get(book.metadata!.toon_series!)?.episodes[0] ? imageUrl(toonLocalSeries[book.metadata!.source as ComicSite].get(book.metadata!.toon_series!)!.episodes[0].book, 0) : ''" :id="book.metadata?.toon_series" :info="`${book.metadata?.source === 'wolf' ? '늑대툰' : '일일툰'} · 받은 회차 ${book.pages}개`" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" @detail="showToonDetail({ id: book.metadata!.toon_series!, title: book.title, thumb: null, date: null, site: book.metadata!.source as ComicSite })">
+        <GalleryCard v-if="/^(toon|wolf)-series:/.test(book.id)" :layout="libraryLayout" :title="book.title" :cover="toonLocalSeries[book.metadata!.source as ComicSite].get(book.metadata!.toon_series!)?.episodes[0] ? imageUrl(toonLocalSeries[book.metadata!.source as ComicSite].get(book.metadata!.toon_series!)!.episodes[0].book, 0) : ''" :id="book.metadata?.toon_series" :info="`${book.metadata?.source === 'wolf' ? '늑대툰' : '일일툰'} · 받은 회차 ${book.pages}개`" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" @detail="libSelecting ? toggleLib(book.id) : showToonDetail({ id: book.metadata!.toon_series!, title: book.title, thumb: null, date: null, site: book.metadata!.source as ComicSite })" :selectable="libSelecting" :selected="libPicked.has(book.id)">
           <UButton class="read-button" @click="showToonDetail({ id: book.metadata!.toon_series!, title: book.title, thumb: null, date: null, site: book.metadata!.source as ComicSite })">회차 보기</UButton>
         </GalleryCard>
-        <GalleryCard v-else :layout="libraryLayout" :title="book.title" :cover="book.readable !== false ? imageUrl(book, 0) : ''" :placeholder="book.readable === false ? book.formats?.join(' / ').toUpperCase() : ''" :id="book.metadata?.id || book.metadata?.ehentai_id" :info="libraryInfo(book, false)" :kind="book.metadata?.type" :badge="readBadge(book.id,book.pages)" :artists="book.metadata?.artists" :groups="book.metadata?.groups" :tags="book.metadata?.tags" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" @detail="showDetail(book)">
+        <GalleryCard v-else :layout="libraryLayout" :title="book.title" :cover="book.readable !== false ? imageUrl(book, 0) : ''" :placeholder="book.readable === false ? book.formats?.join(' / ').toUpperCase() : ''" :id="book.metadata?.id || book.metadata?.ehentai_id" :info="libraryInfo(book, false)" :kind="book.metadata?.type" :badge="readBadge(book.id,book.pages)" :artists="book.metadata?.artists" :groups="book.metadata?.groups" :tags="book.metadata?.tags" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" :fav="anyFav(entryOf(book))" @detail="libSelecting ? toggleLib(book.id) : showDetail(book)" :selectable="libSelecting" :selected="libPicked.has(book.id)">
                 <UButton class="read-button" :disabled="book.readable === false" @click="open(book)">{{ record(book.id) ? '이어 읽기' : '읽기' }}</UButton>
                 <UButton variant="outline" color="neutral" :disabled="book.readable === false" @click="mark(book,readState(book.id,book.pages) !== 'read')">{{ readState(book.id,book.pages) === 'read' ? (libraryLayout === 'list' ? '안 읽음' : '안 읽음으로 변경') : (libraryLayout === 'list' ? '읽음' : '읽음으로 표시') }}</UButton>
         </GalleryCard>
@@ -537,10 +560,10 @@ onUnmounted(() => {
 
 
 @media(max-width:600px){header{margin-bottom:12px}main{padding-bottom:24px}}
-@media(max-width:480px){.main-nav button{flex:1;min-width:0;flex-direction:column;gap:4px}}@media(min-width:640px){.main-nav svg{width:22px;height:22px}}
+@media(max-width:480px){.main-nav button{flex:1;min-width:0;flex-direction:column;gap:4px}}.menu-favicon{border-radius:4px;flex-shrink:0}@media(min-width:640px){.main-nav svg,.main-nav .menu-favicon{width:22px;height:22px}}
 </style>
 
-<style>.library-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;margin-top:14px}.library-filters label{min-width:0}.library-filters label>button{width:100%;min-width:0}.library-filters select{width:100%}.library-filters{align-items:end}.library-view-toggle{grid-column:1/-1;justify-self:end}@media(min-width:640px){.library-filters{display:flex;flex-wrap:wrap}.library-filters label{flex:0 1 11rem}.library-view-toggle{margin-left:auto}}.library-toolbar{margin-bottom:12px;flex-wrap:wrap}.library-toolbar h2{white-space:nowrap}.library-busy{margin-left:8px;font-size:13px;font-weight:400;color:var(--muted)}.library-toolbar .work-tabs{flex-wrap:nowrap}</style>
+<style>.library-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;margin-top:14px}.library-filters label{min-width:0}.library-filters label>button{width:100%;min-width:0}.library-filters select{width:100%}.library-filters{align-items:end}.library-view-row{grid-column:1/-1;display:flex;align-items:center;gap:8px;width:100%}.library-view-toggle{margin-left:auto}.library-facet{margin-top:10px}.library-select-bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}@media(min-width:640px){.library-filters{display:flex;flex-wrap:wrap}.library-filters label{flex:0 1 11rem}.library-view-toggle{margin-left:auto}}.library-toolbar{margin-bottom:12px;flex-wrap:wrap}.library-toolbar h2{white-space:nowrap}.library-busy{margin-left:8px;font-size:13px;font-weight:400;color:var(--muted)}.library-toolbar .work-tabs{flex-wrap:nowrap}</style>
 
 
 
