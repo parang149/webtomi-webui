@@ -3,6 +3,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import BottomPull from './BottomPull.vue'
 import type { Fc2Info } from './code'
+import { fmtDuration } from './code'
 import ViewToggle from './ViewToggle.vue'
 import ItemEditor from './ItemEditor.vue'
 import StarRating from './StarRating.vue'
@@ -146,7 +147,7 @@ function addFacet(key: keyof Facet, name: string) { detail.value = undefined; if
 const rows = computed(() => {
   const f = detail.value?.info?.fc2
   if (!f || f.hold) return []
-  return ([['판매일', f.date], ['수록 시간', f.duration], ['모자이크', f.mosaic], ['판매원 품번', (f.makerCodes || []).map(m => m.site ? `${m.code} (${m.site})` : m.code).join(', ')]] as [string, string | null | undefined][]).filter(r => r[1])
+  return ([['판매일', f.date], ['수록 시간', fmtDuration(f.duration)], ['모자이크', f.mosaic], ['판매원 품번', (f.makerCodes || []).map(m => m.site ? `${m.code} (${m.site})` : m.code).join(', ')]] as [string, string | null | undefined][]).filter(r => r[1])
 })
 
 const name = (p: string) => p.split('/').pop() || p
@@ -452,7 +453,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
                   <template v-if="m.makerCodes?.length"><dt>판매원 품번</dt><dd>{{ m.makerCodes.map(x => x.site ? `${x.code} (${x.site})` : x.code).join(', ') }}</dd></template>
                   <template v-if="m.series"><dt>시리즈</dt><dd>{{ m.series }}</dd></template>
                   <template v-if="m.date"><dt>판매일</dt><dd>{{ m.date }}</dd></template>
-                  <template v-if="m.duration"><dt>수록 시간</dt><dd>{{ m.duration }}</dd></template>
+                  <template v-if="m.duration"><dt>수록 시간</dt><dd>{{ fmtDuration(m.duration) }}</dd></template>
                   <template v-if="m.actors?.length"><dt>출연자</dt><dd><UButton v-for="a in m.actors" :key="a" size="xs" variant="link" @click="addFacet('actors', a)">{{ a }}</UButton></dd></template>
                   <template v-if="m.genres?.length"><dt>태그</dt><dd class="tag-list"><UButton v-for="t in m.genres" :key="t" size="xs" variant="soft" color="neutral" @click="addFacet('tags', t)">{{ t }}</UButton></dd></template>
                   <template v-if="m.provider"><dt>정보 출처</dt><dd>{{ m.provider }} (MetaTube)</dd></template>
