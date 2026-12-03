@@ -99,6 +99,8 @@ function fc2Rows(f?: Fc2Info | null): [string, string][] {
   if (f.missing) return [['FC2DB', '정보 없음']]
   return [['정보 출처', (({ fc2: 'FC2', javten: 'javten' } as Record<string, string>)[f.source || ''] || 'FC2DB') + (f.filledFrom === 'fc2' ? ' + FC2(빈 칸)' : f.filledFrom === 'javten' ? ' + javten(빈 칸)' : '')], ['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map(a => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: { code: string; sites: string[] }[], x) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map(x => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')], ['FC2HUB 주소', f.javtenUrl || '']]
 }
+// 상세 링크 글자(긴 주소 대신)
+export const linkText = (k: string, u: string, i: number, n: number) => k === '다른 주소' ? (() => { try { return new URL(u).hostname } catch { return u.slice(0, 30) } })() : n > 1 ? `열기 ${i + 1}` : '새 탭에서 열기'
 export const LINK_ROWS = ['supjav 주소', 'FC2HUB 주소', '다른 주소', 'nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 const gb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`
 export function detailRows(i: DetailItem): [string, string][] {

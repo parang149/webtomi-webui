@@ -2,7 +2,7 @@
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS } from './code'
+import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText } from './code'
 import ItemEditor from './ItemEditor.vue'
 import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
@@ -312,9 +312,9 @@ onBeforeUnmount(() => events?.close())
       <template #body>
         <div v-if="detail" class="taps-detail">
           <img v-if="thumbOf(detail)" :src="thumbOf(detail)" alt="" referrerpolicy="no-referrer" />
-          <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener" class="text-primary hover:underline after:content-['_↗'] after:text-xs">{{ detail.url }}</a>
+          <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener" class="text-primary hover:underline after:content-['_↗'] after:text-xs" :title="detail.url">새 탭에서 열기</a>
           <StarRating :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" />
-          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="u in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline after:content-['_↗'] after:text-xs">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
+          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="(u, ui) in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline after:content-['_↗'] after:text-xs" :title="u">{{ linkText(k, u, ui, v.split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
           <UButton icon="i-lucide-pencil" variant="soft" class="self-start" @click="editorOpen = true">편집</UButton>
         </div>
       </template>

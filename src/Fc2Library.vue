@@ -466,8 +466,8 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
             <template v-if="detail.info?.fc2?.hold"><dt>FC2 정보</dt><dd>보류 (fc2db·FC2 모두 없음)</dd></template>
             <template v-else-if="detail.code && detail.site === 'fc2' && !detail.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
             <template v-if="detail.code && detail.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(detail.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(detail.code)" target="_blank" rel="noreferrer noopener">FC2</a></dd></template>
-            <template v-if="detail.info?.fc2?.javtenUrl"><dt>FC2HUB</dt><dd><a :href="detail.info.fc2.javtenUrl" target="_blank" rel="noreferrer noopener" class="file-line">{{ detail.info.fc2.javtenUrl }}</a></dd></template>
-            <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><div v-for="u in supjavUrls(detail)" :key="u" class="file-line"><a :href="u" target="_blank" rel="noreferrer noopener">{{ u }}</a></div></dd></template>
+            <template v-if="detail.info?.fc2?.javtenUrl"><dt>FC2HUB</dt><dd><a :href="detail.info.fc2.javtenUrl" target="_blank" rel="noreferrer noopener" :title="detail.info.fc2.javtenUrl">새 탭에서 열기</a></dd></template>
+            <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><a v-for="(u, ui) in supjavUrls(detail)" :key="u" :href="u" target="_blank" rel="noreferrer noopener" :title="u" class="mr-3">{{ supjavUrls(detail).length > 1 ? `열기 ${ui + 1}` : '새 탭에서 열기' }}</a></dd></template>
             <dt>파일</dt><dd><div v-for="f in detail.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }} · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
           <UButton v-if="detail.info?.item" icon="i-lucide-pencil" variant="soft" class="justify-self-start" @click="editorOpen = true">편집</UButton>
