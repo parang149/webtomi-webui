@@ -135,7 +135,7 @@ function menu(g: Group) {
   const items: any[] = [{ label: '재생', icon: 'i-lucide-play', onSelect: () => play(g, g.files[0]) }, { label: '상세 보기', icon: 'i-lucide-info', onSelect: () => { detail.value = g } }]
   const m = g.info?.meta
   if (g.code && g.site === 'fc2') items.push({ label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
-  if (props.dbOnly && g.code && g.site === 'fc2') items.push({ label: 'supjav에서 수집', icon: 'i-lucide-search', onSelect: () => supjav(g) })
+  if (props.dbOnly && g.code && g.site === 'fc2') items.push({ label: 'supjav에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g) }, { label: 'FC2HUB에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g, 'javten') })
   if (g.code && g.site !== 'fc2') items.push(...(m?.homepage && /^https?:\/\//.test(m.homepage) ? [{ label: `${m.provider}에서 열기`, icon: 'i-lucide-external-link', to: m.homepage, target: '_blank' }] : []), { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') }, { label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
   if (g.code && g.site === 'fc2') items.push({ label: 'FC2DB에서 열기', icon: 'i-lucide-external-link', to: fc2db(g.code), target: '_blank' }, { label: 'FC2에서 열기', icon: 'i-lucide-external-link', to: fc2page(g.code), target: '_blank' }, { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') })
   return items
@@ -185,23 +185,58 @@ async function metaPoll() {
   else if (was) { void load(); metaDone() }
 }
 // DB 보기 시험: 연결된 확장이 새 탭에서 supjav 품번 검색 → FC2 최신 글을 빈 칸만 채움
-async function supjav(g: Group) {
-  const r = await fetch('/api/vault-command/supjav', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: g.code }) }).catch(() => null)
+// 확장 명령(supjav·FC2HUB=javten). 수집 PC를 고르면 그 PC에만, 아니면 먼저 맡은 PC
+const SITE_NAME: Record<string, string> = { supjav: 'supjav', javten: 'FC2HUB' }
+const cmdTarget = ref(localStorage.getItem('fc2-cmd-target') || '')
+watch(cmdTarget, v => localStorage.setItem('fc2-cmd-target', v))
+const clients = ref<{ id: string; name: string }[]>([])
+async function loadClients() { if (props.dbOnly) clients.value = await fetch('/api/vault-command/clients').then(r => r.ok ? r.json() : []).catch(() => []) }
+onMounted(loadClients)
+const targetItems = computed(() => [{ label: '수집 PC: 자동', value: '' }, ...clients.value.map(c => ({ label: `수집 PC: ${c.name || 'PC'}`, value: c.id })), ...(cmdTarget.value && !clients.value.some(c => c.id === cmdTarget.value) ? [{ label: '수집 PC: 연결 안 됨', value: cmdTarget.value }] : [])])
+type Cmd = { status: string; message?: string; title?: string }
+async function runCmd(code: string, site: string, onChallenge: () => void, stop = () => false): Promise<Cmd> {
+  const r = await fetch(`/api/vault-command/${site}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, target: cmdTarget.value || null }) }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}
-  if (!r?.ok) { toast.add({ title: d.error || 'supjav 수집을 보내지 못했습니다', color: 'error' }); return }
-  toast.add({ title: `${g.code} supjav 수집을 확장에 보냄`, duration: 1500 })
+  if (!r?.ok) return { status: 'error', message: d.error || '명령을 보내지 못했습니다' }
   let warned = false
-  for (let i = 0, start = Date.now(); Date.now() - start < 240000; i++) {
+  for (const start = Date.now(); Date.now() - start < 240000;) {
     await new Promise(res => setTimeout(res, 1000))
     const j = await fetch(`/api/vault-command/${d.id}`).then(x => x.ok ? x.json() : null).catch(() => null)
     if (!j) continue
-    if (j.status === 'waiting' && Date.now() - start > 10000) { toast.add({ title: '확장이 응답하지 않습니다', color: 'error' }); return }
-    if (j.status === 'challenge' && !warned) { warned = true; toast.add({ title: 'supjav Cloudflare 확인 화면: 브라우저에서 통과해 주세요', color: 'warning', duration: 8000 }) }
-    if (j.status === 'done') { toast.add({ title: `${g.code} supjav 수집 · ${j.message || ''}`, description: j.title, color: 'success', duration: 4000 }); await load(); return }
-    if (j.status === 'missing') { toast.add({ title: `${g.code} supjav에서 FC2 글을 찾지 못했습니다`, color: 'warning' }); return }
-    if (j.status === 'error') { toast.add({ title: `supjav 수집 실패: ${j.message || ''}`, color: 'error' }); return }
+    if (j.status === 'waiting' && (stop() || Date.now() - start > 10000)) return { status: 'error', message: '확장이 응답하지 않습니다' }
+    if (j.status === 'challenge' && !warned) { warned = true; onChallenge() }
+    if (['done', 'missing', 'error'].includes(j.status)) return j
   }
-  toast.add({ title: 'supjav 수집 결과를 기다리다 멈췄습니다', color: 'warning' })
+  return { status: 'error', message: '결과를 기다리다 멈췄습니다' }
+}
+async function supjav(g: Group, site = 'supjav') {
+  const n = SITE_NAME[site]
+  toast.add({ title: `${g.code} ${n}에서 받기를 확장에 보냄`, duration: 1500 })
+  const j = await runCmd(g.code!, site, () => toast.add({ title: `${n} Cloudflare 확인 화면: 브라우저에서 통과해 주세요`, color: 'warning', duration: 8000 }))
+  if (j.status === 'done') { toast.add({ title: `${g.code} ${n} · ${j.message || ''}`, description: j.title, color: 'success', duration: 4000 }); await load() }
+  else toast.add({ title: `${g.code} ${n}: ${j.message || '찾지 못했습니다'}`, color: j.status === 'missing' ? 'warning' : 'error' })
+}
+// 선택해서 한꺼번에 받기(한 작품씩 차례로, 확인 화면 시간 초과는 그 작품만 실패)
+const selecting = ref(false)
+const picked = ref(new Set<string>())
+const batch = ref<{ site: string; done: number; total: number; stop: boolean } | null>(null)
+const pickable = (g: Group) => !!g.code && g.site === 'fc2'
+function togglePick(g: Group) { if (!pickable(g)) return; const s = new Set(picked.value); s.has(g.key) ? s.delete(g.key) : s.add(g.key); picked.value = s }
+function openCard(g: Group) { if (selecting.value) togglePick(g); else detail.value = g }
+async function batchRun(site: string) {
+  const list = visible.value.filter(g => picked.value.has(g.key))
+  if (!list.length) return
+  const n = SITE_NAME[site], count = { done: 0, missing: 0, error: 0 }
+  batch.value = { site, done: 0, total: list.length, stop: false }
+  for (const g of list) {
+    if (batch.value.stop) break
+    const j = await runCmd(g.code!, site, () => toast.add({ title: `${n} Cloudflare 확인 화면: 브라우저에서 통과해 주세요`, color: 'warning', duration: 8000 }), () => !!batch.value?.stop)
+    count[j.status as keyof typeof count] = (count[j.status as keyof typeof count] || 0) + 1
+    if (j.status === 'error' && /응답하지|연결|보내지/.test(j.message || '')) { toast.add({ title: `${n}: ${j.message}`, color: 'error' }); break }
+    batch.value.done++
+  }
+  toast.add({ title: `${n}에서 받기 끝 · 받음 ${count.done} · 없음 ${count.missing} · 실패 ${count.error}`, color: count.error ? 'warning' : 'success', duration: 6000 })
+  batch.value = null; await load()
 }
 // 보관함 항목의 supjav 주소(대표 주소 + 다른 주소)
 function supjavUrls(g: Group): string[] {
@@ -270,11 +305,13 @@ const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['
 // 편집에서 정한 'DB 정보 채워짐'(filled)이 있으면 그것대로
 const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.filled
 const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
-const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
+// FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
+const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
+const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
   ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
 const kinds = computed(() => [
   { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo },
+  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'fc2hub', label: 'FC2HUB에서 받음', n: counts.value.fc2hub },
   { value: 'fav', label: '♥ 즐겨찾기 포함', n: counts.value.fav },
   { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
@@ -304,7 +341,7 @@ const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
   return groups.value.filter(g => (root.value === 'all' || g.files.some(f => f.root === root.value)) && (site.value === 'all' || g.site === site.value)
-    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
+    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
 watch([q, root, site, kind, facet], () => { limit.value = 60 })
@@ -340,6 +377,19 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <USwitch v-model="titleCode" size="sm" label="제목 앞 품번" />
       <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
+    <div v-if="dbOnly" class="fc2-bar">
+      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton>
+      <template v-if="selecting">
+        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch" @click="picked = new Set(visible.filter(pickable).map(g => g.key))">전체 선택 ({{ visible.filter(pickable).length }})</UButton>
+        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch || !picked.size" @click="picked = new Set()">해제</UButton>
+        <UButton v-if="batch" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batch.stop = true">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total})` }}</UButton>
+        <template v-else>
+          <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('supjav')">supjav에서 받기</UButton>
+          <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('javten')">FC2HUB에서 받기</UButton>
+        </template>
+      </template>
+      <USelect v-model="cmdTarget" :items="targetItems" class="w-48 ml-auto" aria-label="수집 PC" @update:open="(o: boolean) => o && loadClients()" />
+    </div>
     <p class="auth-help">{{ visible.length.toLocaleString() }}개 · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</p>
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
     <p v-else-if="!loading && !files.length" class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
@@ -347,14 +397,14 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
     <ul :class="layout === 'grid' ? ['fc2-grid', { small: gridSmall }] : 'fc2-list'">
       <li v-for="g in visible.slice(0, limit)" :key="g.key" class="fc2-item">
         <div class="fc2-row">
-          <button type="button" class="fc2-open" data-pull-surface @click="detail = g">
+          <button type="button" class="fc2-open" :class="{ picked: selecting && picked.has(g.key) }" data-pull-surface @click="openCard(g)">
             <span class="thumb-col">
               <img v-if="g.thumb" :src="bust(g.thumb)" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />
               <span v-else class="no-thumb" aria-hidden="true">FC2</span>
               <span v-if="ratingOf(g) != null || favOf(g)" class="thumb-rating"><span><template v-if="ratingOf(g) != null">★{{ ratingOf(g) }}</template><b v-if="favOf(g)" class="fav-mark" title="즐겨찾기">♥</b></span></span>
             </span>
             <span class="fc2-text">
-              <span class="title-row"><b><UIcon v-if="watch_[g.key]" name="i-lucide-check-check" class="seen" :title="`${watch_[g.key].count}회 봄`" />{{ shown(g) }}</b><UBadge v-if="dbOnly && inLib.has(g.key)" size="sm" variant="soft" color="success" class="flex-none">라이브러리에 있음</UBadge><span v-if="ratingOf(g) != null" class="rating">★{{ ratingOf(g) }}</span></span>
+              <span class="title-row"><UIcon v-if="selecting && pickable(g)" :name="picked.has(g.key) ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="pick-mark" /><b><UIcon v-if="watch_[g.key]" name="i-lucide-check-check" class="seen" :title="`${watch_[g.key].count}회 봄`" />{{ shown(g) }}</b><UBadge v-if="dbOnly && inLib.has(g.key)" size="sm" variant="soft" color="success" class="flex-none">라이브러리에 있음</UBadge><span v-if="ratingOf(g) != null" class="rating">★{{ ratingOf(g) }}</span></span>
               <small>
                 <span v-if="g.code" class="code-badge" title="눌러서 품번 복사" @click.stop="copy(codeLabel(g), '품번')">{{ codeLabel(g) }}</span><UBadge v-else color="warning" variant="subtle" size="sm">품번 없음</UBadge>
                 · {{ g.files[0].root }}<template v-if="g.files.length > 1"> · 파일 {{ g.files.length }}개</template> · {{ size(g.size) }} · {{ day(g.mtime) }}<template v-if="watch_[g.key]"> · {{ watch_[g.key].count }}회 봄</template>
@@ -416,6 +466,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
             <template v-if="detail.info?.fc2?.hold"><dt>FC2 정보</dt><dd>보류 (fc2db·FC2 모두 없음)</dd></template>
             <template v-else-if="detail.code && detail.site === 'fc2' && !detail.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
             <template v-if="detail.code && detail.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(detail.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(detail.code)" target="_blank" rel="noreferrer noopener">FC2</a></dd></template>
+            <template v-if="detail.info?.fc2?.javtenUrl"><dt>FC2HUB</dt><dd><a :href="detail.info.fc2.javtenUrl" target="_blank" rel="noreferrer noopener" class="file-line">{{ detail.info.fc2.javtenUrl }}</a></dd></template>
             <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><div v-for="u in supjavUrls(detail)" :key="u" class="file-line"><a :href="u" target="_blank" rel="noreferrer noopener">{{ u }}</a></div></dd></template>
             <dt>파일</dt><dd><div v-for="f in detail.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }} · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
@@ -447,7 +498,12 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
 .fc2-list,.fc2-grid{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .fc2-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}@media (min-width:640px){.fc2-grid:not(.small){grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}}.grid-size{display:none;gap:4px}@media (min-width:640px){.grid-size{display:inline-flex}}
 .fc2-row{display:flex;gap:4px;padding:6px;border-radius:10px;background:var(--ui-bg-elevated);align-items:center;position:relative}
+.fc2-detail dd a{color:var(--ui-primary)}
+.fc2-detail dd a:hover{text-decoration:underline}
+.fc2-detail dd a::after{content:' ↗';font-size:.8em}
 .fc2-open{display:flex;gap:10px;flex:1;min-width:0;text-align:left;align-items:center}
+.fc2-open.picked{outline:2px solid var(--ui-primary);outline-offset:2px;border-radius:8px}
+.pick-mark{flex:none;color:var(--ui-primary);margin-right:4px}
 .fc2-grid .fc2-row{padding:0;overflow:hidden;align-items:stretch}
 .fc2-grid .fc2-open{flex-direction:column;align-items:stretch;gap:6px;padding-bottom:8px}
 .fc2-grid .fc2-open img,.fc2-grid .no-thumb{width:100%;height:auto;aspect-ratio:16/9;border-radius:0}
