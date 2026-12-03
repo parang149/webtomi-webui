@@ -194,51 +194,45 @@ const clients = ref<{ id: string; name: string }[]>([])
 async function loadClients() { if (props.dbOnly) clients.value = await fetch('/api/vault-command/clients').then(r => r.ok ? r.json() : []).catch(() => []) }
 onMounted(loadClients)
 const targetItems = computed(() => [{ label: '수집 PC: 자동', value: '' }, ...clients.value.map(c => ({ label: `수집 PC: ${c.name || 'PC'}`, value: c.id })), ...(cmdTarget.value && !clients.value.some(c => c.id === cmdTarget.value) ? [{ label: '수집 PC: 연결 안 됨', value: cmdTarget.value }] : [])])
-type Cmd = { status: string; message?: string; title?: string }
-async function runCmd(code: string, site: string, onChallenge: () => void, stop = () => false): Promise<Cmd> {
-  const r = await fetch(`/api/vault-command/${site}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, target: cmdTarget.value || null }) }).catch(() => null)
-  const d = await r?.json().catch(() => ({})) ?? {}
-  if (!r?.ok) return { status: 'error', message: d.error || '명령을 보내지 못했습니다' }
-  let warned = false
-  for (const start = Date.now(); Date.now() - start < 240000;) {
-    await new Promise(res => setTimeout(res, 1000))
-    const j = await fetch(`/api/vault-command/${d.id}`).then(x => x.ok ? x.json() : null).catch(() => null)
-    if (!j) continue
-    if (j.status === 'waiting' && (stop() || Date.now() - start > 10000)) return { status: 'error', message: '확장이 응답하지 않습니다' }
-    if (j.status === 'challenge' && !warned) { warned = true; onChallenge() }
-    if (['done', 'missing', 'error'].includes(j.status)) return j
-  }
-  return { status: 'error', message: '결과를 기다리다 멈췄습니다' }
-}
-async function supjav(g: Group, site = 'supjav') {
-  const n = SITE_NAME[site]
-  toast.add({ title: `${g.code} ${n}에서 받기를 확장에 보냄`, duration: 1500 })
-  const j = await runCmd(g.code!, site, () => toast.add({ title: `${n} Cloudflare 확인 화면: 브라우저에서 통과해 주세요`, color: 'warning', duration: 8000 }))
-  if (j.status === 'done') { toast.add({ title: `${g.code} ${n} · ${j.message || ''}`, description: j.title, color: 'success', duration: 4000 }); await load() }
-  else toast.add({ title: `${g.code} ${n}: ${j.message || '찾지 못했습니다'}`, color: j.status === 'missing' ? 'warning' : 'error' })
-}
-// 선택해서 한꺼번에 받기(한 작품씩 차례로, 확인 화면 시간 초과는 그 작품만 실패)
+// ⋮ 한 작품 받기도 서버 작업(1개)으로
+function supjav(g: Group, site = 'supjav') { void batchStart(site, [g.code!]) }
+// 선택해서 받기: 서버가 한 작품씩 확장에 보냄(화면을 닫아도 계속). 화면은 상태만 읽음
 const selecting = ref(false)
 const picked = ref(new Set<string>())
-const batch = ref<{ site: string; done: number; total: number; stop: boolean } | null>(null)
+type Batch = { id: string; site: string; done: number; total: number; ok: number; missing: number; error: number; running: boolean; stop: boolean; current: string | null; message: string | null }
+const batch = ref<Batch | null>(null)
 const pickable = (g: Group) => !!g.code && g.site === 'fc2'
 function togglePick(g: Group) { if (!pickable(g)) return; const s = new Set(picked.value); s.has(g.key) ? s.delete(g.key) : s.add(g.key); picked.value = s }
 function openCard(g: Group) { if (selecting.value) togglePick(g); else detail.value = g }
-async function batchRun(site: string) {
-  const list = visible.value.filter(g => picked.value.has(g.key))
-  if (!list.length) return
-  const n = SITE_NAME[site], count = { done: 0, missing: 0, error: 0 }
-  batch.value = { site, done: 0, total: list.length, stop: false }
-  for (const g of list) {
-    if (batch.value.stop) break
-    const j = await runCmd(g.code!, site, () => toast.add({ title: `${n} Cloudflare 확인 화면: 브라우저에서 통과해 주세요`, color: 'warning', duration: 8000 }), () => !!batch.value?.stop)
-    count[j.status as keyof typeof count] = (count[j.status as keyof typeof count] || 0) + 1
-    if (j.status === 'error' && /응답하지|연결|보내지/.test(j.message || '')) { toast.add({ title: `${n}: ${j.message}`, color: 'error' }); break }
-    batch.value.done++
+const batchSummary = (b: Batch) => `${SITE_NAME[b.site]}에서 받기 끝 · 받음 ${b.ok} · 없음 ${b.missing} · 실패 ${b.error}${b.message ? ` · ${b.message}` : ''}`
+let batchTimer = 0, seenBatch = localStorage.getItem('fc2-batch-seen') || ''
+async function batchPoll() {
+  window.clearTimeout(batchTimer)
+  if (!props.dbOnly) return
+  const was = batch.value?.running
+  const b: Batch | null = await fetch('/api/vault-batch').then(r => r.ok ? r.json() : null).catch(() => batch.value)
+  batch.value = b
+  if (b?.running) batchTimer = window.setTimeout(batchPoll, 2000)
+  else if (b && b.id !== seenBatch) {
+    seenBatch = b.id; localStorage.setItem('fc2-batch-seen', b.id)
+    toast.add({ title: batchSummary(b), color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
+    if (was) { selecting.value = false; picked.value = new Set(); void load() }
   }
-  toast.add({ title: `${n}에서 받기 끝 · 받음 ${count.done} · 없음 ${count.missing} · 실패 ${count.error}`, color: count.error ? 'warning' : 'success', duration: 6000 })
-  batch.value = null; await load()
 }
+async function batchStart(site: string, codes: string[]) {
+  const r = await fetch('/api/vault-batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, codes, target: cmdTarget.value || null }) }).catch(() => null)
+  const d = await r?.json().catch(() => ({})) ?? {}
+  if (!r?.ok) { toast.add({ title: d.error || '받기를 시작하지 못했습니다', color: 'error' }); return }
+  toast.add({ title: `${SITE_NAME[site]}에서 받기 시작 · ${codes.length}개 (화면을 닫아도 계속됩니다)`, duration: 2500 })
+  batch.value = d; void batchPoll()
+}
+function batchRun(site: string) { void batchStart(site, visible.value.filter(g => picked.value.has(g.key)).map(g => g.code!)) }
+async function batchStop() { batch.value = await fetch('/api/vault-batch/stop', { method: 'POST' }).then(r => r.json()).catch(() => batch.value) }
+onMounted(batchPoll)
+// 화면을 열어 둔 사이에 다른 곳에서 시작된 작업도 보이게 10초마다 확인
+let idleTimer = 0
+onMounted(() => { idleTimer = window.setInterval(() => { if (!scan.value?.running) void scanPoll(); if (!metaJob.value?.running) void metaPoll(); if (!batch.value?.running) void batchPoll() }, 10000) })
+onUnmounted(() => { window.clearInterval(idleTimer); window.clearTimeout(batchTimer) })
 // 보관함 항목의 supjav 주소(대표 주소 + 다른 주소)
 function supjavUrls(g: Group): string[] {
   const it = g.info?.item
@@ -379,16 +373,16 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
     <div v-if="dbOnly" class="fc2-bar">
-      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton>
+      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch?.running" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton>
       <template v-if="selecting">
-        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch" @click="picked = new Set(visible.filter(pickable).map(g => g.key))">전체 선택 ({{ visible.filter(pickable).length }})</UButton>
-        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch || !picked.size" @click="picked = new Set()">해제</UButton>
-        <UButton v-if="batch" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batch.stop = true">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total})` }}</UButton>
-        <template v-else>
+        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running" @click="picked = new Set(visible.filter(pickable).map(g => g.key))">전체 선택 ({{ visible.filter(pickable).length }})</UButton>
+        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running || !picked.size" @click="picked = new Set()">해제</UButton>
+        <template v-if="!batch?.running">
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('supjav')">supjav에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('javten')">FC2HUB에서 받기</UButton>
         </template>
       </template>
+      <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>
       <USelect v-model="cmdTarget" :items="targetItems" class="w-48 ml-auto" aria-label="수집 PC" @update:open="(o: boolean) => o && loadClients()" />
     </div>
     <p class="auth-help">{{ visible.length.toLocaleString() }}개 · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</p>
