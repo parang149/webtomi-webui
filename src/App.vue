@@ -24,7 +24,7 @@ import RedditPane from './RedditPane.vue'
 import Fc2Library from './Fc2Library.vue'
 import { loadReddit, redditStatus } from './reddit-client'
 import TapsPane from './TapsPane.vue'
-import { loadTaps, tapsEnabled } from './vault-client'
+import { vaultSettings, tapsEnabled } from './vault-client'
 const emit = defineEmits<{ reading: [boolean] }>()
 const props = defineProps<{ libraryRevision: number; workRevision: number }>()
 const menu = [
@@ -415,7 +415,8 @@ onMounted(() => {
   void refresh()
   void loadInfoCacheMode()
   void loadReddit().catch(() => {})
-  void loadTaps().catch(() => {})
+  // 탭 표시는 연동 여부만(가벼운 요청). 목록 전체는 TAPS 탭에 들어갈 때 받음
+  void vaultSettings().catch(() => {})
   window.addEventListener('resize', updateNavEdges)
 })
 onUnmounted(() => {

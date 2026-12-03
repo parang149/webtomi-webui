@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 export type VaultItem = {
   id: string; url: string; title: string; status: 'unread' | 'reviewing' | 'done'; note: string; tags: string[]
@@ -11,7 +11,9 @@ export type NyaaStat = { count?: number; first?: string; last?: string; savepath
 export type VaultStatus = { token: string | null; count: number; clients: { id: string; name: string; last_seen: number }[] }
 
 /** 탭 보관함 연동(토큰)이 켜져 있으면 주 메뉴에 TAPS 탭을 보인다. */
-export const tapsEnabled = ref(false)
+// 마지막으로 확인한 값으로 바로 보여 주고(새로 열 때 탭이 늦게 붙지 않게) 서버 응답으로 다시 맞춤
+export const tapsEnabled = ref(localStorage.getItem('taps-enabled') === '1')
+watch(tapsEnabled, v => localStorage.setItem('taps-enabled', v ? '1' : '0'))
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: 'no-store', ...init })
