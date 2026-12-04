@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
 import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText } from './code'
 import ItemEditor from './ItemEditor.vue'
+import { buildSuggest } from './suggest'
 import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
@@ -16,6 +17,8 @@ const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서'
 const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
 const items = ref<VaultItem[]>([])
+// 편집 자동완성: 편집 창을 열 때만 계산
+const suggest = computed(() => editorOpen.value ? buildSuggest(items.value.filter(i => !i.deletedAt) as any) : null)
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
 const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold' | 'files' | 'nofiles'>('all')
 const sort = ref(['newest', 'order', 'recent', 'rating'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
@@ -176,7 +179,7 @@ async function saveItem(fields: Record<string, any>) {
   if (!Object.keys(fields).length) { editorOpen.value = false; return }
   const out: Record<string, any> = { ...fields }
   delete out.codeManual
-  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || '', item.url))
+  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || '', item.url, 'codeManual' in fields ? '' : item.code || ''))
   if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
   if (fields.status === 'done' && item.status !== 'done') out.completedAt = Date.now()
   if (await change(item, out as Fields)) { editorOpen.value = false; detail.value = items.value.find(i => i.id === item.id) || null }
@@ -319,7 +322,7 @@ onBeforeUnmount(() => events?.close())
         </div>
       </template>
     </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" @save="saveItem" />
+    <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" @save="saveItem" />
     <UModal v-model:open="editOpen" title="메모 / 태그" :description="editing?.title || '(제목 없음)'">
       <template #body>
         <form class="flex flex-col gap-3" @submit.prevent="saveEdit">

@@ -3,7 +3,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import BottomPull from './BottomPull.vue'
 import type { Fc2Info } from './code'
-import { fmtDuration } from './code'
+import { fmtDuration, ppThumb } from './code'
 import ViewToggle from './ViewToggle.vue'
 import ItemEditor from './ItemEditor.vue'
 import StarRating from './StarRating.vue'
@@ -11,6 +11,7 @@ import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
 import FacetBar, { emptyFacet, facetOf, facetOk, favHit, type Facet, type Favorite } from './FacetBar.vue'
 import { codeFields } from './code'
+import { buildSuggest } from './suggest'
 import { editTaps } from './vault-client'
 import { defineAsyncComponent } from 'vue'
 const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
@@ -26,6 +27,8 @@ type Group = { key: string; code: string | null; site: string | null; files: Fil
 
 const files = ref<File[]>([])
 const info = ref<Record<string, Info>>({})
+// 편집 자동완성: 편집 창을 열 때만 계산
+const suggest = computed(() => editorOpen.value ? buildSuggest(Object.values(info.value).map(x => (x as any).item).filter(Boolean)) : null)
 const watch_ = ref<Record<string, { count: number; last: number }>>({})
 // DB 모드(설정 › FC2 DB모드 탭): DB 제작 폴더 파일만, 영상 폴더에도 있는 품번은 '라이브러리에 있음'
 const props = defineProps<{ dbOnly?: boolean }>()
@@ -66,7 +69,7 @@ async function saveItem(fields: Record<string, any>) {
   if (!it || !Object.keys(fields).length) { editorOpen.value = false; return }
   const out: Record<string, any> = { ...fields }
   delete out.codeManual
-  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? it.title, 'codeManual' in fields ? fields.codeManual || '' : it.codeManual || '', it.url || ''))
+  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? it.title, 'codeManual' in fields ? fields.codeManual || '' : it.codeManual || '', it.url || '', 'codeManual' in fields ? '' : it.code || ''))
   if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
   if (fields.status === 'done' && it.status !== 'done') out.completedAt = Date.now()
   saving.value = true
@@ -284,7 +287,7 @@ const groups = computed<Group[]>(() => {
       const i = f.code ? info.value[f.key ?? f.code] : undefined
       const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
       const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
-      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || name(f.path), thumb: fc2?.thumb || i?.thumb || (meta?.edited?.includes('thumb') && meta.thumb ? meta.thumb : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
+      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || name(f.path), thumb: ppThumb(fc2?.thumb) || i?.thumb || (meta?.edited?.includes('thumb') && meta.thumb ? meta.thumb : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
       g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
       map.set(key, g)
     }
@@ -302,11 +305,13 @@ const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.
 const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
 // FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
 const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
-const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
+// paipancon에서 받음: 정보 출처·빈 칸 출처
+const fromPp = (g: Group) => { const f = g.info?.fc2; return !!f && (f.source === 'paipancon' || !!f.filledFrom?.includes('paipancon')) }
+const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, pp: groups.value.filter(fromPp).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
   ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
 const kinds = computed(() => [
   { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'fc2hub', label: 'FC2HUB에서 받음', n: counts.value.fc2hub },
+  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'fc2hub', label: 'FC2HUB에서 받음', n: counts.value.fc2hub }, { value: 'pp', label: 'paipancon에서 받음', n: counts.value.pp },
   { value: 'fav', label: '♥ 즐겨찾기 포함', n: counts.value.fav },
   { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
@@ -336,7 +341,7 @@ const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
   return groups.value.filter(g => (root.value === 'all' || g.files.some(f => f.root === root.value)) && (site.value === 'all' || g.site === site.value)
-    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
+    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
 watch([q, root, site, kind, facet], () => { limit.value = 60 })
@@ -469,7 +474,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
         </div>
       </template>
     </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="detail?.info?.item || null" :busy="saving" @save="saveItem" />
+    <ItemEditor v-model:open="editorOpen" :item="detail?.info?.item || null" :busy="saving" :suggest="suggest" @save="saveItem" />
     <UModal :open="!!playing" :title="playing ? name(playing.path) : ''" :ui="{ content: 'sm:max-w-5xl', title: 'pe-10' }" @update:open="v => { if (!v) playing = undefined }">
       <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched" />
         <div v-if="playingGroup?.info?.item" class="player-rating"><StarRating :model-value="ratingOf(playingGroup)" label="별점" @update:model-value="v => rate(playingGroup, v)" /></div></template>

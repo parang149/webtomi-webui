@@ -2,9 +2,9 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { loadReddit, redditRequest, redditStatus, type ProxyTargets } from './reddit-client'
 const props = defineProps<{ splitTls?: boolean }>()
-const TARGETS: [keyof ProxyTargets, string][] = [['reddit', 'Reddit'], ['metatube', 'MetaTube'], ['hitomi', 'Hitomi'], ['ehentai', 'E-Hentai'], ['comics', '만화(일일툰·늑대툰)']]
+const TARGETS: [keyof ProxyTargets, string][] = [['reddit', 'Reddit'], ['metatube', 'MetaTube'], ['hitomi', 'Hitomi'], ['ehentai', 'E-Hentai'], ['comics', '만화(일일툰·늑대툰)'], ['paipancon', 'paipancon(FC2 정보)']]
 const SITES = new Set<keyof ProxyTargets>(['hitomi', 'ehentai', 'comics'])
-const targets = ref<ProxyTargets>({ reddit: true, metatube: false, hitomi: false, ehentai: false, comics: false })
+const targets = ref<ProxyTargets>({ reddit: true, metatube: false, hitomi: false, ehentai: false, comics: false, paipancon: false })
 const enabled = ref(false), url = ref(''), username = ref(''), password = ref('')
 const busy = ref(false), message = ref('')
 type Health = { state: string; ip?: string; checked_at?: number; error?: string; active: number; last_media_error?: string }

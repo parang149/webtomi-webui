@@ -28,3 +28,9 @@ test('TAPS newest = post date order like the extension', async () => {
   const items = [it('plain', 9), it('a', 2, { id: '10', date: '2026-11-01', seq: 1 }), it('b', 3, { id: '30', date: '2026-11-01', seq: 2 }), it('x', 7, { id: '1', date: '2026-11-02' }), it('y', 6, { id: '2', date: '2026-11-02' })]
   assert.deepEqual(items.sort(newestCompare).map(i => i.id), ['x', 'y', 'b', 'a', 'plain'])
 })
+
+test('제목만 바꿔 품번이 비면 원래 품번 유지', () => {
+  assert.deepEqual(codeFields('【個撮】タイトル', '', '', '1697549'), { codeManual: '1697549', code: '1697549', codeKey: '1697549' })
+  assert.equal(codeFields('FC2PPV 5014499 x', '', '', '1697549').code, '5014499')
+  assert.equal(codeFields('タイトル', '', '').code, null)
+})
