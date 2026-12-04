@@ -84,7 +84,7 @@ const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)
 // nyaa 토렌트 번호(sukebei-123 / nyaa-123) → 토렌트 페이지 주소
 export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
 // FC2DB 정보(확장이 fc2db.net에서 수집, firefox-extension/docs/fc2db-plan.md)
-export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null; filled?: boolean; edited?: string[]; javtenUrl?: string }
+export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null; filled?: boolean; edited?: string[]; javtenUrl?: string; actorsHidden?: boolean }
 // MetaTube 작품 정보(서버가 FC2 외 품번에 채움, docs/av-meta-plan.md)
 export type MetaInfo = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; thumb?: string | null; cover?: string | null }
 // paipancon 썸네일은 서버가 VPN으로 받아 둔 주소로(VPN 없는 기기에서도 보이게)

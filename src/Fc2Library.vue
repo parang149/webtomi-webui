@@ -160,18 +160,26 @@ const day = (ms: number) => new Date(ms).toLocaleDateString()
 // 새로 불러오면 서버 썸네일 주소를 바꿔 실패했던 사진도 다시 요청
 const loadN = ref(0)
 const bust = (u: string) => u.startsWith('/api/') ? `${u}${u.includes('?') ? '&' : '?'}v=${loadN.value}` : u
-async function load() {
-  loadN.value++
-  loading.value = true; error.value = ''
+// quiet: DB가 바뀌어 자동으로 다시 읽을 때(로딩 표시·썸네일 다시 받기 없음)
+async function load(quiet = false) {
+  if (!quiet) { loadN.value++; loading.value = true; error.value = '' }
   try {
     const r = await fetch(`/api/fc2/library${dq}`)
     if (!r.ok) throw new Error('불러오지 못했습니다.')
     const d = await r.json()
     files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
-  } catch (e) { error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
-  finally { loading.value = false }
+  } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
+  finally { if (!quiet) loading.value = false }
 }
-onMounted(load)
+onMounted(() => load())
+// 보관함 DB가 바뀌면(작품 정보 가져오기·재수집·확장 받기·편집) 목록 자동 갱신, 연달아 오면 2.5초에 한 번
+let events: EventSource | null = null, liveTimer = 0, liveAt = 0
+function liveReload() {
+  if (liveTimer) return
+  liveTimer = window.setTimeout(async () => { liveAt = Date.now(); try { await load(true) } finally { liveTimer = 0 } }, Math.max(0, 2500 - (Date.now() - liveAt)))
+}
+onMounted(() => { events = new EventSource('/api/taps/events'); events.addEventListener('vault', liveReload) })
+onUnmounted(() => { events?.close(); window.clearTimeout(liveTimer) })
 // 작품 정보(MetaTube) 가져오기: 한 번 누르면 시작, 다시 누르면 정지
 const metaJob = ref<{ running: boolean; done: number; total: number; ok?: number; missing?: number; failed?: number; note?: string } | null>(null)
 // 끝나면 결과 알림(가져올 것이 없으면 바로 끝나서 아무 변화가 없어 보였음)
@@ -225,6 +233,17 @@ async function batchPoll() {
 }
 // 상세 창 버튼(DB 정보 없는 작품): 진행 중 표시, 끝나면 목록을 다시 읽어 열린 상세 창도 새 정보로
 const dBusy = ref('')
+// paipancon이 출연자를 가렸던 작품: paipancon만 한 번 다시 읽음(자동 반복 없음)
+async function ppActors(g: Group) {
+  dBusy.value = 'pp'
+  try {
+    const res = await fetch(`/api/fc2/paipancon-actors/${encodeURIComponent(g.code!)}`, { method: 'POST' })
+    const r = await res.json().catch(() => ({})) as { hidden?: boolean; actors?: { name: string }[]; error?: string }
+    if (!res.ok || !r.actors) throw new Error(r.error || `HTTP ${res.status}`)
+    if (r.actors.length) { toast.add({ title: `출연자: ${r.actors.map(a => a.name).join(', ')}`, color: 'success' }); await load() }
+    else toast.add({ title: r.hidden ? '이번에도 가려져 있습니다. 나중에 다시 눌러 보세요.' : 'paipancon에 출연자 정보가 없습니다.', color: 'warning' })
+  } catch (e) { toast.add({ title: e instanceof Error ? e.message : String(e), color: 'error' }) } finally { dBusy.value = '' }
+}
 async function detailRefetch(g: Group) { dBusy.value = 'refetch'; try { await refetch(g) } finally { dBusy.value = '' } }
 async function detailFetch(g: Group, site: string) { dBusy.value = site; await batchStart(site, [g.code!]); if (!batch.value?.running) dBusy.value = '' }
 async function batchStart(site: string, codes: string[]) {
@@ -326,12 +345,13 @@ const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !fill
 // FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
 const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
 // paipancon에서 받음: 정보 출처·빈 칸 출처
+const ppHidden = (g: Group) => !!g.info?.fc2?.actorsHidden && !g.info.fc2.actors?.length
 const fromPp = (g: Group) => { const f = g.info?.fc2; return !!f && (f.source === 'paipancon' || !!f.filledFrom?.includes('paipancon')) }
-const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, pp: groups.value.filter(fromPp).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
+const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, pp: groups.value.filter(fromPp).length, pphide: groups.value.filter(ppHidden).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
   ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
 const kinds = computed(() => [
   { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'fc2hub', label: 'FC2HUB에서 받음', n: counts.value.fc2hub }, { value: 'pp', label: 'paipancon에서 받음', n: counts.value.pp },
+  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'fc2hub', label: 'FC2HUB에서 받음', n: counts.value.fc2hub }, { value: 'pp', label: 'paipancon에서 받음', n: counts.value.pp }, { value: 'pphide', label: 'paipancon 출연자 가려짐', n: counts.value.pphide },
   { value: 'fav', label: '♥ 즐겨찾기 포함', n: counts.value.fav },
   { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
@@ -361,7 +381,7 @@ const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
   return groups.value.filter(g => (root.value === 'all' || g.files.some(f => f.root === root.value)) && (site.value === 'all' || g.site === site.value)
-    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
+    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : kind.value === 'pphide' ? ppHidden(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
 watch([q, root, site, kind, facet], () => { limit.value = 60 })
@@ -378,7 +398,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색" />
       <UButton variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : (dbOnly ? 'DB 스캔' : 'FC2 스캔') }}</UButton>
       <UButton variant="soft" :color="metaJob?.running ? 'error' : 'neutral'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
-      <UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" :loading="loading" @click="load">새로고침</UButton>
+      <UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" :loading="loading" @click="load()">새로고침</UButton>
       <span v-if="layout === 'grid'" class="grid-size" role="group" aria-label="카드 크기"><UButton size="xs" :variant="gridSmall ? 'outline' : 'solid'" color="neutral" @click="gridSmall = false">크게</UButton><UButton size="xs" :variant="gridSmall ? 'solid' : 'outline'" color="neutral" @click="gridSmall = true">작게</UButton></span>
       <ViewToggle v-model="layout" label="FC2 보기 방식" />
     </div>
@@ -463,6 +483,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
             <template v-for="r in rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd>{{ r[1] }}</dd></template>
             <template v-if="detail.info?.fc2?.seller"><dt>판매자</dt><dd><UButton size="xs" variant="link" @click="addFacet('sellers', detail.info.fc2.seller.name)">{{ detail.info.fc2.seller.name }}</UButton></dd></template>
             <template v-if="detail.info?.fc2?.actors?.length"><dt>출연자</dt><dd><UButton v-for="a in detail.info.fc2.actors" :key="a.name" size="xs" variant="link" @click="addFacet('actors', a.name)">{{ a.name }}</UButton></dd></template>
+            <template v-else-if="detail.info?.fc2?.actorsHidden"><dt>출연자</dt><dd class="flex flex-wrap items-center gap-2"><span class="text-sm text-warning">paipancon에서 가려져 아직 못 읽음</span><UButton size="xs" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'pp'" :disabled="!!dBusy" @click="ppActors(detail)">paipancon에서 다시 불러오기</UButton></dd></template>
             <template v-if="detail.info?.fc2?.tags?.length"><dt>태그</dt><dd class="tag-list"><UButton v-for="t in detail.info.fc2.tags" :key="t" size="xs" variant="soft" color="neutral" @click="addFacet('tags', t)">{{ t }}</UButton></dd></template>
             <template v-if="detail.site !== 'fc2'">
               <template v-for="m in [detail.info?.meta]" :key="'m'">
