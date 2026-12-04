@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { keyStep, swipeBlocked, swipeStep } from './swipe-nav'
 import type { Fc2Info } from './code'
 import { fmtDuration, ppThumb, srcOf, SRC_COLOR } from './code'
@@ -416,7 +416,14 @@ function step(d: number) {
   const g = visible.value[dIndex.value + d]; if (!g) return
   detail.value = g
   const n = visible.value[dIndex.value + d]; if (n?.thumb) new Image().src = bust(n.thumb)
-  dBody.value?.closest('[data-slot="body"]')?.scrollTo({ top: 0 })
+  const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (!box) return
+  if (localStorage.getItem('fc2-detail-scroll') !== 'keep') { box.scrollTo({ top: 0 }); return }
+  const top = box.scrollTop, bottom = top > 0 && top + box.clientHeight >= box.scrollHeight - 4
+  stick = bottom; nextTick(() => { box.scrollTop = bottom ? box.scrollHeight : top })
+}
+// 맨 아래 유지: 썸네일이 늦게 뜨면 높이가 바뀌므로 한 번 더 맞춤
+let stick = false
+function onThumb() { if (!stick) return; stick = false; const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (box) box.scrollTop = box.scrollHeight
 }
 function closeDetail() { const i = dIndex.value; detail.value = undefined; if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1 }
 function onKey(e: KeyboardEvent) { if (!detail.value) return; const d = keyStep(e); if (d) { e.preventDefault(); step(d) } }
@@ -508,7 +515,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <template #body>
         <div v-if="detail" ref="dBody" class="fc2-detail" @touchstart.passive="tStart" @touchend="tEnd">
           <div class="detail-nav"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="dIndex <= 0 || !!dBusy" @click="step(-1)" /><span class="text-sm text-muted">{{ dIndex + 1 }} / {{ visible.length.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="dIndex < 0 || dIndex >= visible.length - 1 || !!dBusy" @click="step(1)" /></div>
-          <img v-if="detail.thumb" :src="bust(detail.thumb)" alt="" referrerpolicy="no-referrer" />
+          <img v-if="detail.thumb" :src="bust(detail.thumb)" alt="" referrerpolicy="no-referrer" @load="onThumb" />
           <div class="play-row">
             <UButton v-if="detail.files.length === 1" icon="i-lucide-play" @click="play(detail, detail.files[0])">재생</UButton>
             <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(detail)" :key="p.file.id" icon="i-lucide-play" :title="name(p.file.path)" @click="play(detail, p.file)">{{ p.label }}</UButton></template>

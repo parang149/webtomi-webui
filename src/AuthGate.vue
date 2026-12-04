@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RequestStats from './RequestStats.vue'
+import DetailScrollDebug from './DetailScrollDebug.vue'
 import WebuiAbout from './WebuiAbout.vue'
 import CompareSelect from "./OptionSelect"
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -209,6 +210,7 @@ onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.remove
           <div v-else-if="section === 'debug'" class="search-preferences">
             <RedditPullDebug />
             <UButton variant="outline" color="neutral" type="button" @click="notify('debug', '테스트 알림입니다.')">알림 테스트</UButton>
+            <DetailScrollDebug />
             <RequestStats />
           </div>
           <SettingsPane v-else-if="section !== 'security'" :section="section" :key="section" @library-changed="libraryRevision++" @organize="organize" />
