@@ -119,7 +119,7 @@ const backPrompt = ref(0)
 function restoreScreen() {
   const intended = backing
   backing = false
-  if (location.hash === '#settings') return
+  if (location.hash.startsWith('#settings')) return
   const entry = history.state?.hitomiScreen as Screen | undefined
   if (!entry || entry.key === screen.value.key) return
   // A browser back gesture while reading asks first instead of dropping the viewer.
@@ -144,7 +144,7 @@ function readerHash(book: Book) {
   return `#read/${kind}/${encodeURIComponent(book.id)}`
 }
 function rememberReader(current: Screen) {
-  if (location.hash === '#settings') return
+  if (location.hash.startsWith('#settings')) return
   const book = current.reader
   try {
     if (book) localStorage.setItem(lastReaderKey, JSON.stringify({ tab: current.tab, reader: book }))
@@ -419,7 +419,7 @@ onMounted(() => {
   previousRestoration = history.scrollRestoration
   history.scrollRestoration = 'manual'
   if (history.state?.hitomiScreen) screen.value = history.state.hitomiScreen
-  else if (location.hash !== '#settings') {
+  else if (!location.hash.startsWith('#settings')) {
     // A fresh start (browser closed, tab evicted, home-screen icon) reopens the last viewer.
     const last = savedReader()
     const base: Screen = { key: newKey(), tab: last?.tab ?? 'search' }

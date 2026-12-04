@@ -2,7 +2,7 @@
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText } from './code'
+import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText, ppThumb } from './code'
 import ItemEditor from './ItemEditor.vue'
 import { buildSuggest } from './suggest'
 import StarRating from './StarRating.vue'
@@ -322,7 +322,7 @@ onBeforeUnmount(() => events?.close())
         </div>
       </template>
     </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" @save="saveItem" />
+    <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
     <UModal v-model:open="editOpen" title="메모 / 태그" :description="editing?.title || '(제목 없음)'">
       <template #body>
         <form class="flex flex-col gap-3" @submit.prevent="saveEdit">

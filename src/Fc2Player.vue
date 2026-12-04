@@ -1,11 +1,10 @@
 <script setup lang="ts">
 // FC2 영상 재생(Video.js 10). mp4는 원본 그대로, mkv 등은 서버가 mkvgo로 HLS 조각을 바로 만들어 재생(hlsjs-video),
 // 그게 안 되는 소리(mp3 등)는 서버가 mp4로 다시 담아(data/fc2-cache) 재생.
-// 키: ←/→ 10초, ↑/↓ 볼륨, F·Enter 전체화면, Space 재생/일시정지 (Video.js 기본 스킨 단축키 + Enter)
+// 키: ←/→ 10초, ↑/↓ 볼륨, F·Enter 전체화면, Space 재생/일시정지 (플레이어 안은 Video.js 단축키, 창 다른 곳은 onKey)
 import '@videojs/html/video/player'
 import '@videojs/html/video/skin'
 import '@videojs/html/ui/hotkey'
-import '@videojs/html/ui/volume-slider'
 import '@videojs/html/media/hlsjs-video'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
@@ -19,7 +18,7 @@ function onTime(e: Event) {
   lastT = v.currentTime
   if (!counted && played >= 10) { counted = true; emit('watched') }
 }
-type Probe = { container: string; vcodec: string | null; vtag: string | null; acodec: string | null; duration: number; direct: boolean }
+type Probe = { container: string; vcodec: string | null; vtag: string | null; acodec: string | null; duration: number; direct: boolean; fps?: number }
 type Prep = { running: boolean; done: number; duration: number; error: string | null }
 const probe = ref<Probe>()
 const ready = ref(false)
@@ -58,8 +57,23 @@ async function prepare() {
   if (!r.ok) { error.value = (await r.json().catch(() => ({}))).error || '준비를 시작하지 못했습니다.'; return }
   await load()
 }
-onMounted(load)
-onBeforeUnmount(() => clearTimeout(timer))
+// 플레이어 밖(재생 창 안 다른 곳)에 포커스가 있어도 단축키: 플레이어 안·입력 칸·별점(←→)·메뉴는 제외
+function onKey(e: KeyboardEvent) {
+  const box = player.value; if (!box || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return
+  const t = e.target as HTMLElement | null
+  if (t && (box.contains(t) || t.closest('input,textarea,select,[contenteditable="true"],[role="slider"],[role="listbox"],[role="menu"],[role="combobox"]'))) return
+  const v = box.querySelector('video, hlsjs-video') as HTMLVideoElement | null; if (!v) return
+  const k = e.key
+  if ((k === ' ' || k === 'Enter') && t?.closest('button,a')) return // 버튼 위에서는 원래 동작(누르기)
+  if (k === 'ArrowLeft' || k === 'ArrowRight') v.currentTime = Math.max(0, v.currentTime + (k === 'ArrowLeft' ? -10 : 10))
+  else if (k === 'ArrowUp' || k === 'ArrowDown') { v.volume = Math.min(1, Math.max(0, v.volume + (k === 'ArrowUp' ? 0.1 : -0.1))); v.muted = false }
+  else if (k === ' ') { if (v.paused) void v.play(); else v.pause() }
+  else if (k === 'f' || k === 'F' || k === 'Enter') { if (document.fullscreenElement) void document.exitFullscreen(); else void box.requestFullscreen?.() }
+  else return
+  e.preventDefault(); e.stopPropagation()
+}
+onMounted(() => { load(); window.addEventListener('keydown', onKey, true) })
+onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown', onKey, true) })
 </script>
 
 <template>
@@ -73,7 +87,6 @@ onBeforeUnmount(() => clearTimeout(timer))
           <hlsjs-video v-else :src="`/api/fc2/file/${id}/hls/master.m3u8`" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="hlsFailed = true" />
         </video-skin>
         <media-hotkey keys="Enter" action="toggleFullscreen" />
-        <div class="vol-bar"><UIcon name="i-lucide-volume-2" /><media-volume-slider class="vol" aria-label="볼륨" /></div>
       </video-player>
       <div v-else class="prep">
         <p v-if="hlsFailed" role="alert" class="auth-help">바로 재생(HLS)에 실패했습니다. 재생 준비로 재생하세요.</p>
@@ -85,7 +98,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         <p v-else-if="prep?.error" role="alert" class="auth-help">{{ prep.error }}</p>
         <UButton v-if="!prep?.running" icon="i-lucide-play" @click="prepare">재생 준비</UButton>
       </div>
-      <p class="auth-help">{{ name }} · {{ codecName }} · {{ Math.round(probe.duration / 60) }}분 · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
+      <p class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분 · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
     </template>
     <p v-else class="auth-help"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 영상 정보를 읽는 중…</p>
   </div>
@@ -96,9 +109,5 @@ onBeforeUnmount(() => clearTimeout(timer))
 .player-box{display:block;outline:none}
 .player-skin{display:block;width:100%;aspect-ratio:16/9;background:#000}
 .player-skin video,.player-skin hlsjs-video{display:block;width:100%;height:100%}
-.vol-bar{display:flex;align-items:center;gap:8px;padding:6px 2px;color:var(--ui-text-muted)}
-.vol{display:block;position:relative;width:160px;height:20px;cursor:pointer;touch-action:none}
-.vol::after{content:'';position:absolute;left:0;right:0;top:8px;height:4px;border-radius:2px;background:var(--ui-bg-accented)}
-.vol::before{content:'';position:absolute;left:0;top:8px;height:4px;border-radius:2px;width:var(--media-slider-fill);background:var(--ui-primary);z-index:1}
 .prep{display:grid;gap:8px;padding:16px;border-radius:10px;background:var(--ui-bg-elevated)}
 </style>

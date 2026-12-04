@@ -16,11 +16,11 @@ import { editTaps } from './vault-client'
 import { defineAsyncComponent } from 'vue'
 const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
 
-type File = { id: number; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null }
+type File = { id: number; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }
 // 세로 4K 등 높이 2304 넘는 H.264는 iPhone이 제대로 못 풂(2026-12 확인, HEVC로 바꾸면 됨)
 const iphoneBad = (f: File) => f.vcodec === 'h264' && (f.height ?? 0) > 2304
-const fmt = (f: File) => [f.ext?.toUpperCase(), f.vcodec ? CODEC[f.vcodec] || f.vcodec.toUpperCase() : '', f.width ? `${f.width}×${f.height}` : '', f.duration ? `${Math.round(f.duration / 60)}분` : ''].filter(Boolean).join(' · ')
+const fmt = (f: File) => [f.ext?.toUpperCase(), f.vcodec ? CODEC[f.vcodec] || f.vcodec.toUpperCase() : '', f.width ? `${f.width}×${f.height}` : '', f.fps ? `${+f.fps.toFixed(2)}fps` : '', f.duration ? `${Math.round(f.duration / 60)}분` : ''].filter(Boolean).join(' · ')
 type Meta = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null; mosaic?: string | null; makerCodes?: { code: string; site?: string | null }[]; edited?: string[]; filled?: boolean }
 type Info = { meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
 type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; thumb: string; text: string }
@@ -36,9 +36,11 @@ const dq = props.dbOnly ? '?db=1' : ''
 const inLib = ref(new Set<string>())
 const loading = ref(false)
 const error = ref('')
-const q = ref('')
-const root = ref('all')
-const kind = ref<string>('all')
+// 필터 기억(라이브러리 FC2·DB 보기 따로): 새로고침·브라우저 다시 켜도 그대로
+const FP = props.dbOnly ? 'fc2db-' : 'fc2-'
+const q = ref(localStorage.getItem(FP + 'q') || '')
+const root = ref(localStorage.getItem(FP + 'root') || 'all')
+const kind = ref<string>(localStorage.getItem(FP + 'kind') || 'all')
 // 페이지 방식(docs/fc2-paging-plan.md): 보던 페이지 기억, 필터·정렬이 바뀌면 1페이지
 const PKEY = props.dbOnly ? 'fc2db-page' : 'fc2-page'
 const pageSize = ref([24, 48, 96].includes(Number(localStorage.getItem('fc2-page-size'))) ? Number(localStorage.getItem('fc2-page-size')) : 48)
@@ -81,7 +83,7 @@ async function saveItem(fields: Record<string, any>) {
   if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
   if (fields.status === 'done' && it.status !== 'done') out.completedAt = Date.now()
   saving.value = true
-  try { await editTaps(it.id, out as any); editorOpen.value = false; detail.value = undefined; await load() }
+  try { await editTaps(it.id, out as any); editorOpen.value = false; await load(true) }
   catch (e) { toast.add({ title: '저장하지 못했습니다', description: String(e instanceof Error ? e.message : e), color: 'error' }) }
   finally { saving.value = false }
 }
@@ -353,7 +355,7 @@ const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['
 // 편집에서 정한 'DB 정보 채워짐'(filled)이 있으면 그것대로
 const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.filled
 // 목록을 다시 읽으면 열린 상세 창도 같은 품번의 새 정보로
-watch(() => groups.value, gs => { const d = detail.value; if (d) { const n = gs.find(g => g.key === d.key); if (n && n !== d) detail.value = n } })
+watch(() => groups.value, gs => { const d = detail.value; if (d) { const id = d.info?.item?.id; const n = gs.find(g => g.key === d.key) || (id ? gs.find(g => g.info?.item?.id === id) : undefined); if (n && n !== d) detail.value = n } })
 const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
 // FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
 const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
@@ -372,7 +374,8 @@ const kinds = computed(() => [
 // 사이트(서버 site_of): 품번 표시·필터
 const SITE_LABEL: Record<string, string> = { fc2: 'FC2', '10musume': '10musume', '1pondo': '1pondo', pacopacomama: 'pacopacomama', caribbeancom: 'Caribbeancom', caribbeancompr: 'CaribbeancomPR', heyzo: 'HEYZO', tokyohot: 'Tokyo-Hot', jav: '일반' }
 const codeLabel = (g: Group) => g.site === 'fc2' ? `FC2-PPV-${g.code}` : g.code || ''
-const site = ref('all')
+const site = ref(localStorage.getItem(FP + 'site') || 'all')
+watch([q, root, kind, site], ([a, b, c, d]) => { localStorage.setItem(FP + 'q', a); localStorage.setItem(FP + 'root', b); localStorage.setItem(FP + 'kind', c); localStorage.setItem(FP + 'site', d) })
 const sites = computed(() => [{ value: 'all', label: '전체 사이트' }, ...[...new Set(groups.value.map(g => g.site).filter(Boolean) as string[])].map(s => ({ value: s, label: `${SITE_LABEL[s] || s} ${groups.value.filter(g => g.site === s).length}` }))])
 const cardTags = (g: Group) => fcOf(g).tags
 const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2')
@@ -434,6 +437,12 @@ const mq = window.matchMedia('(max-width: 639px)'); const onMq = () => { mobile.
 onMounted(() => { window.addEventListener('keydown', onKey); mq.addEventListener('change', onMq) })
 onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEventListener('change', onMq) })
 const minRatingItems = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value)); return MIN_RATINGS.map(o => ({ ...o, suffix: r.filter(g => ratingOk(ratingOf(g), o.value)).length.toLocaleString() })) })
+// 필터 모두 해제(정렬·보기 방식은 그대로)
+function resetFilters() { q.value = ''; root.value = 'all'; site.value = 'all'; kind.value = 'all'; minRating.value = 'all'; facet.value = emptyFacet() }
+// 보던 상세창 기억: 열려 있으면 그 작품 키, 닫으면 지움 → 목록을 처음 읽으면 다시 엶
+const DKEY = FP + 'detail'
+watch(detail, d => { if (d) localStorage.setItem(DKEY, d.key); else localStorage.removeItem(DKEY) })
+const stopRestore = watch(groups, gs => { if (!gs.length) return; stopRestore(); const k = localStorage.getItem(DKEY); const g = k ? visible.value.find(x => x.key === k) : undefined; if (g && !detail.value) detail.value = g })
 const activeFilters = computed(() => [root.value, site.value, kind.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
 </script>
 
@@ -449,6 +458,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
     </div>
     <FilterFold storage-key="fc2-filter-open" :active="activeFilters">
       <div class="fc2-bar">
+        <UButton v-if="activeFilters || q" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" @click="resetFilters">필터 모두 해제</UButton>
         <USelect v-model="root" :items="roots" class="w-36" aria-label="폴더" />
         <USelect v-if="sites.length > 2" v-model="site" :items="sites" class="w-40" aria-label="사이트" />
         <USelect v-model="sort" :items="SORTS" class="w-36" aria-label="정렬" />
@@ -569,7 +579,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
         </div>
       </template>
     </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="detail?.info?.item || null" :busy="saving" :suggest="suggest" @save="saveItem" />
+    <ItemEditor v-model:open="editorOpen" :item="detail?.info?.item || null" :busy="saving" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
     <UModal :open="!!playing" :title="playing ? name(playing.path) : ''" :ui="{ content: 'sm:max-w-5xl', title: 'pe-10' }" @update:open="v => { if (!v) playing = undefined }">
       <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched" />
         <div v-if="playingGroup?.info?.item" class="player-rating"><StarRating :model-value="ratingOf(playingGroup)" label="별점" @update:model-value="v => rate(playingGroup, v)" /></div></template>

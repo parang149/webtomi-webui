@@ -45,6 +45,7 @@ const settingsTabs = [{ key: 'security', label: '접속·보안' }, { key: 'netw
 const section = ref<typeof settingsTabs[number]['key']>('security')
 // DB 모드를 끄면 그 탭에 있던 화면은 FC2로
 watch(fc2DbMode, on => { if (!on && section.value === 'fc2db') section.value = 'fc2' })
+watch(section, k => { if (settingsOpen.value) history.replaceState(history.state, '', `#settings/${k}`) })
 let loading=false
 function expired() { authenticated.value=false; setCsrf(null); currentPassword.value='';newPassword.value='';confirmPassword.value=''; }
 async function status() {
@@ -89,11 +90,13 @@ async function logout(all=false) {
   } catch(e) {error.value=String(e)} finally {busy.value=false}
 }
 function syncScreen() {
-  const open = location.hash === '#settings'
+  const open = location.hash.startsWith('#settings')
   if (open === settingsOpen.value) return
   if (open) {
     appScroll = window.scrollY
-    section.value = 'security'
+    // 주소 #settings/탭 이면 그 탭으로(새로고침해도 같은 설정 탭)
+    const k = location.hash.slice('#settings/'.length)
+    section.value = settingsTabs.some(t => t.key === k) ? k as typeof section.value : 'security'
     if (authenticated.value) void security()
   }
   settingsOpen.value = open
