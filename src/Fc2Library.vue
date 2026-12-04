@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import BottomPull from './BottomPull.vue'
+import { keyStep, swipeBlocked, swipeStep } from './swipe-nav'
 import type { Fc2Info } from './code'
 import { fmtDuration, ppThumb, srcOf, SRC_COLOR } from './code'
 import ViewToggle from './ViewToggle.vue'
@@ -39,7 +39,15 @@ const error = ref('')
 const q = ref('')
 const root = ref('all')
 const kind = ref<string>('all')
-const limit = ref(60)
+// 페이지 방식(docs/fc2-paging-plan.md): 보던 페이지 기억, 필터·정렬이 바뀌면 1페이지
+const PKEY = props.dbOnly ? 'fc2db-page' : 'fc2-page'
+const pageSize = ref([24, 48, 96].includes(Number(localStorage.getItem('fc2-page-size'))) ? Number(localStorage.getItem('fc2-page-size')) : 48)
+const PAGE_SIZES = [24, 48, 96].map(n => ({ label: `${n}개씩`, value: n }))
+const saved = (() => { try { return JSON.parse(localStorage.getItem(PKEY) || '{}') } catch { return {} } })()
+const page = ref<number>(Number(saved.page) || 1)
+let pageSig: string = saved.sig || ''
+const listTop = ref<HTMLElement>()
+const mobile = ref(window.matchMedia('(max-width: 639px)').matches)
 const detail = ref<Group>()
 // 제목 앞 품번(필터·정렬 칸 스위치, 기본 끔): 끄면 제목 맨 앞의 그 작품 품번만 떼서 보여 줌(괄호째, 중간·뒤 품번은 그대로). 저장된 제목은 그대로
 const titleCode = ref(localStorage.getItem('fc2-title-code') === '1')
@@ -148,7 +156,7 @@ function menu(g: Group) {
   if (g.code && g.site === 'fc2') items.push({ label: 'FC2DB에서 열기', icon: 'i-lucide-external-link', to: fc2db(g.code), target: '_blank' }, { label: 'FC2에서 열기', icon: 'i-lucide-external-link', to: fc2page(g.code), target: '_blank' }, { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') })
   return items
 }
-const facet = ref<Facet>(emptyFacet())
+const facet = ref<Facet>((() => { try { const v = JSON.parse(localStorage.getItem(props.dbOnly ? 'fc2db-facet' : 'fc2-facet') || 'null'); return v?.tags ? { ...emptyFacet(), ...v } : emptyFacet() } catch { return emptyFacet() } })())
 // 상세에서 태그·판매자·출연자를 누르면 필터에 추가
 function addFacet(key: keyof Facet, name: string) { detail.value = undefined; if (!facet.value[key].includes(name)) facet.value = { ...facet.value, [key]: [...facet.value[key], name] } }
 const rows = computed(() => {
@@ -369,7 +377,7 @@ const cardTags = (g: Group) => fcOf(g).tags
 const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2')
 const SORTS = [{ value: 'mtime', label: '받은 날짜순' }, { value: 'date', label: '판매일순' }, { value: 'code', label: '품번순' }, { value: 'title', label: '제목순' }, { value: 'rating', label: '별점순' }, { value: 'watched', label: '본 횟수순' }, { value: 'last', label: '최근 본 순' }]
 const sort = ref(SORTS.some(s => s.value === localStorage.getItem('fc2-sort')) ? localStorage.getItem('fc2-sort')! : 'mtime')
-watch(sort, v => { localStorage.setItem('fc2-sort', v); limit.value = 60 })
+watch(sort, v => { localStorage.setItem('fc2-sort', v) })
 const saleDay = (g: Group) => String((g.info?.fc2 && !g.info.fc2.hold && (g.info.fc2 as any).date) || (g.info?.meta && !g.info.meta.missing && g.info.meta.date) || '').replace(/\//g, '-')
 const byText = (a: string, b: string) => !a ? (b ? 1 : 0) : !b ? -1 : a.localeCompare(b, 'ja', { numeric: true })
 const SORT_FN: Record<string, (a: Group, b: Group) => number> = {
@@ -388,10 +396,35 @@ const base = computed(() => {
     && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : kind.value === 'pphide' ? ppHidden(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
-watch([q, root, site, kind, facet], () => { limit.value = 60 })
 // 최저 별점(docs/rating-filter-plan.md)
 const minRating = ref(loadMin('fc2-min-rating'))
-watch(minRating, v => { localStorage.setItem('fc2-min-rating', v); limit.value = 60 })
+watch(minRating, v => { localStorage.setItem('fc2-min-rating', v) })
+const pageCount = computed(() => Math.max(1, Math.ceil(visible.value.length / pageSize.value)))
+const pageItems = computed(() => visible.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+const savePage = () => localStorage.setItem(PKEY, JSON.stringify({ page: page.value, sig: pageSig }))
+const sig = computed(() => JSON.stringify([q.value, root.value, site.value, kind.value, facet.value, sort.value, minRating.value, pageSize.value]))
+watch(sig, n => { if (n !== pageSig) { if (pageSig) page.value = 1; pageSig = n; savePage() } }, { immediate: true })
+watch(pageCount, n => { if (groups.value.length && page.value > n) page.value = n })
+watch(pageSize, v => localStorage.setItem('fc2-page-size', String(v)))
+watch(page, () => { savePage(); const el = listTop.value; if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' }) })
+// 상세창 이전·다음: 필터·정렬된 목록 전체를 차례로, 닫으면 그 작품이 있는 페이지로
+const dIndex = computed(() => detail.value ? visible.value.findIndex(g => g.key === detail.value!.key) : -1)
+const dBody = ref<HTMLElement>()
+function step(d: number) {
+  if (!detail.value || dBusy.value || editorOpen.value || playing.value) return
+  const g = visible.value[dIndex.value + d]; if (!g) return
+  detail.value = g
+  const n = visible.value[dIndex.value + d]; if (n?.thumb) new Image().src = bust(n.thumb)
+  dBody.value?.closest('[data-slot="body"]')?.scrollTo({ top: 0 })
+}
+function closeDetail() { const i = dIndex.value; detail.value = undefined; if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1 }
+function onKey(e: KeyboardEvent) { if (!detail.value) return; const d = keyStep(e); if (d) { e.preventDefault(); step(d) } }
+let touch: { x: number; y: number } | null = null
+function tStart(e: TouchEvent) { touch = e.touches.length === 1 && !swipeBlocked(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }
+function tEnd(e: TouchEvent) { if (!touch) return; const t = e.changedTouches[0]; const d = swipeStep(t.clientX - touch.x, t.clientY - touch.y); touch = null; if (d) step(d) }
+const mq = window.matchMedia('(max-width: 639px)'); const onMq = () => { mobile.value = mq.matches }
+onMounted(() => { window.addEventListener('keydown', onKey); mq.addEventListener('change', onMq) })
+onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEventListener('change', onMq) })
 const minRatingItems = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value)); return MIN_RATINGS.map(o => ({ ...o, suffix: r.filter(g => ratingOk(ratingOf(g), o.value)).length.toLocaleString() })) })
 const activeFilters = computed(() => [root.value, site.value, kind.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
 </script>
@@ -435,12 +468,12 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>
       <USelect v-model="cmdTarget" :items="targetItems" class="w-48 ml-auto" aria-label="수집 PC" @update:open="(o: boolean) => o && loadClients()" />
     </div>
-    <p class="auth-help">{{ visible.length.toLocaleString() }}개 · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</p>
+    <p ref="listTop" class="auth-help flex flex-wrap items-center gap-2"><span>{{ visible.length.toLocaleString() }}개<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, visible.length).toLocaleString() }})</template> · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
+    <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
     <p v-else-if="!loading && !files.length" class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
-    <BottomPull :enabled="visible.length > limit" :loading="false" :refresh-enabled="true" :refresh-loading="loading" @load="limit += 60" @refresh="load()">
     <ul :class="layout === 'grid' ? ['fc2-grid', { small: gridSmall }] : 'fc2-list'">
-      <li v-for="g in visible.slice(0, limit)" :key="g.key" class="fc2-item">
+      <li v-for="g in pageItems" :key="g.key" class="fc2-item">
         <div class="fc2-row">
           <button type="button" class="fc2-open" :class="{ picked: selecting && picked.has(g.key) }" data-pull-surface @click="openCard(g)">
             <span class="thumb-col">
@@ -469,11 +502,11 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
         </div>
       </li>
     </ul>
-    <p v-if="visible.length > limit" class="auth-help text-center">아래로 당기면 더 불러옵니다 ({{ (visible.length - limit).toLocaleString() }}개 남음)</p>
-    </BottomPull>
-    <UModal :open="!!detail" :title="shown(detail)" :ui="{ title: 'pe-10' }" @update:open="v => { if (!v) detail = undefined }">
+    <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
+    <UModal :open="!!detail" :title="shown(detail)" :fullscreen="mobile" :ui="{ title: 'pe-10' }" @update:open="v => { if (!v) closeDetail() }">
       <template #body>
-        <div v-if="detail" class="fc2-detail">
+        <div v-if="detail" ref="dBody" class="fc2-detail" @touchstart.passive="tStart" @touchend="tEnd">
+          <div class="detail-nav"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="dIndex <= 0 || !!dBusy" @click="step(-1)" /><span class="text-sm text-muted">{{ dIndex + 1 }} / {{ visible.length.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="dIndex < 0 || dIndex >= visible.length - 1 || !!dBusy" @click="step(1)" /></div>
           <img v-if="detail.thumb" :src="bust(detail.thumb)" alt="" referrerpolicy="no-referrer" />
           <div class="play-row">
             <UButton v-if="detail.files.length === 1" icon="i-lucide-play" @click="play(detail, detail.files[0])">재생</UButton>
@@ -517,7 +550,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
             <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><a v-for="(u, ui) in supjavUrls(detail)" :key="u" :href="u" target="_blank" rel="noreferrer noopener" :title="u" class="mr-3">{{ supjavUrls(detail).length > 1 ? `열기 ${ui + 1}` : '새 탭에서 열기' }}</a></dd></template>
             <dt>파일</dt><dd><div v-for="f in detail.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }} · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
-          <div v-if="detail.code && noDb(detail)" class="flex flex-wrap gap-2">
+          <div v-if="detail.code" class="flex flex-wrap gap-2">
             <UButton size="sm" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'refetch'" :disabled="!!dBusy && dBusy !== 'refetch'" @click="detailRefetch(detail)">{{ dBusy === 'refetch' ? '가져오는 중…' : '작품 정보 재수집' }}</UButton>
             <template v-if="detail.site === 'fc2'">
               <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'javten'" :disabled="(!!dBusy && dBusy !== 'javten') || (!!batch?.running && dBusy !== 'javten')" @click="detailFetch(detail, 'javten')">{{ dBusy === 'javten' ? '가져오는 중…' : 'FC2HUB에서 받기' }}</UButton>
@@ -578,6 +611,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
 .fc2-text b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fc2-text small{color:var(--ui-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .code-badge{display:inline-block;padding:0 6px;margin-right:2px;border-radius:5px;background:color-mix(in oklab,var(--ui-primary) 18%,transparent);color:var(--ui-primary);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em;cursor:copy}
+.fc2-pager{display:flex;justify-content:center;margin:8px 0}.detail-nav{display:flex;align-items:center;justify-content:center;gap:12px}
 .people{display:flex;align-items:center;gap:10px}.people .seller{flex-shrink:0;max-width:40%;overflow:hidden;text-overflow:ellipsis}
 .actors{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;color:#f472b6;font-weight:700}.actors .actor{cursor:pointer;white-space:nowrap}.actors .actor:hover{text-decoration:underline}.actors .more{color:var(--ui-text-muted);font-weight:400;white-space:nowrap}
 </style>
