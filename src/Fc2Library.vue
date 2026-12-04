@@ -191,12 +191,12 @@ async function metaPoll() {
 // DB 보기 시험: 연결된 확장이 새 탭에서 supjav 품번 검색 → FC2 최신 글을 빈 칸만 채움
 // 확장 명령(supjav·FC2HUB=javten). 수집 PC를 고르면 그 PC에만, 아니면 먼저 맡은 PC
 const SITE_NAME: Record<string, string> = { supjav: 'supjav', javten: 'FC2HUB' }
-const cmdTarget = ref(localStorage.getItem('fc2-cmd-target') || '')
+const cmdTarget = ref(localStorage.getItem('fc2-cmd-target') || 'auto')
 watch(cmdTarget, v => localStorage.setItem('fc2-cmd-target', v))
 const clients = ref<{ id: string; name: string }[]>([])
 async function loadClients() { if (props.dbOnly) clients.value = await fetch('/api/vault-command/clients').then(r => r.ok ? r.json() : []).catch(() => []) }
 onMounted(loadClients)
-const targetItems = computed(() => [{ label: '수집 PC: 자동', value: '' }, ...clients.value.map(c => ({ label: `수집 PC: ${c.name || 'PC'}`, value: c.id })), ...(cmdTarget.value && !clients.value.some(c => c.id === cmdTarget.value) ? [{ label: '수집 PC: 연결 안 됨', value: cmdTarget.value }] : [])])
+const targetItems = computed(() => [{ label: '수집 PC: 자동', value: 'auto' }, ...clients.value.map(c => ({ label: `수집 PC: ${c.name || 'PC'}`, value: c.id })), ...(cmdTarget.value !== 'auto' && !clients.value.some(c => c.id === cmdTarget.value) ? [{ label: '수집 PC: 연결 안 됨', value: cmdTarget.value }] : [])])
 // ⋮ 한 작품 받기도 서버 작업(1개)으로
 function supjav(g: Group, site = 'supjav') { void batchStart(site, [g.code!]) }
 // 선택해서 받기: 서버가 한 작품씩 확장에 보냄(화면을 닫아도 계속). 화면은 상태만 읽음
@@ -204,14 +204,14 @@ const selecting = ref(false)
 const picked = ref(new Set<string>())
 type Batch = { id: string; site: string; done: number; total: number; ok: number; missing: number; error: number; running: boolean; stop: boolean; current: string | null; message: string | null }
 const batch = ref<Batch | null>(null)
-const pickable = (g: Group) => !!g.code && g.site === 'fc2'
+// 선택: 품번 있는 작품(supjav·FC2HUB 받기는 그중 FC2 품번만, 작품 정보 재수집은 전부)
+const pickable = (g: Group) => !!g.code
 function togglePick(g: Group) { if (!pickable(g)) return; const s = new Set(picked.value); s.has(g.key) ? s.delete(g.key) : s.add(g.key); picked.value = s }
 function openCard(g: Group) { if (selecting.value) togglePick(g); else detail.value = g }
 const batchSummary = (b: Batch) => `${SITE_NAME[b.site]}에서 받기 끝 · 받음 ${b.ok} · 없음 ${b.missing} · 실패 ${b.error}${b.message ? ` · ${b.message}` : ''}`
 let batchTimer = 0, seenBatch = localStorage.getItem('fc2-batch-seen') || ''
 async function batchPoll() {
   window.clearTimeout(batchTimer)
-  if (!props.dbOnly) return
   const was = batch.value?.running
   const b: Batch | null = await fetch('/api/vault-batch').then(r => r.ok ? r.json() : null).catch(() => batch.value)
   batch.value = b
@@ -221,15 +221,33 @@ async function batchPoll() {
     toast.add({ title: batchSummary(b), color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
     if (was) { selecting.value = false; picked.value = new Set(); void load() }
   }
+  if (!b?.running && (dBusy.value === 'supjav' || dBusy.value === 'javten')) dBusy.value = ''
 }
+// 상세 창 버튼(DB 정보 없는 작품): 진행 중 표시, 끝나면 목록을 다시 읽어 열린 상세 창도 새 정보로
+const dBusy = ref('')
+async function detailRefetch(g: Group) { dBusy.value = 'refetch'; try { await refetch(g) } finally { dBusy.value = '' } }
+async function detailFetch(g: Group, site: string) { dBusy.value = site; await batchStart(site, [g.code!]); if (!batch.value?.running) dBusy.value = '' }
 async function batchStart(site: string, codes: string[]) {
-  const r = await fetch('/api/vault-batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, codes, target: cmdTarget.value || null }) }).catch(() => null)
+  const r = await fetch('/api/vault-batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, codes, target: cmdTarget.value === 'auto' ? null : cmdTarget.value }) }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}
   if (!r?.ok) { toast.add({ title: d.error || '받기를 시작하지 못했습니다', color: 'error' }); return }
   toast.add({ title: `${SITE_NAME[site]}에서 받기 시작 · ${codes.length}개 (화면을 닫아도 계속됩니다)`, duration: 2500 })
   batch.value = d; void batchPoll()
 }
-function batchRun(site: string) { void batchStart(site, visible.value.filter(g => picked.value.has(g.key)).map(g => g.code!)) }
+function batchRun(site: string) {
+  const codes = visible.value.filter(g => picked.value.has(g.key) && g.site === 'fc2').map(g => g.code!)
+  if (!codes.length) { toast.add({ title: 'FC2 품번 작품을 고르세요', color: 'warning' }); return }
+  void batchStart(site, codes)
+}
+// 고른 작품 작품 정보 재수집(서버 작업, 진행은 '작품 정보 가져오기' 자리)
+async function refetchPicked() {
+  const keys = visible.value.filter(g => picked.value.has(g.key)).map(g => g.key)
+  const r = await fetch('/api/meta/refetch-many', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keys }) }).catch(() => null)
+  const d = await r?.json().catch(() => ({})) ?? {}
+  if (!r?.ok) { toast.add({ title: d.error || '재수집을 시작하지 못했습니다', color: 'error' }); return }
+  toast.add({ title: `작품 정보 재수집 시작 · ${keys.length}개 (화면을 닫아도 계속됩니다)`, duration: 2500 })
+  selecting.value = false; picked.value = new Set(); void metaPoll()
+}
 async function batchStop() { batch.value = await fetch('/api/vault-batch/stop', { method: 'POST' }).then(r => r.json()).catch(() => batch.value) }
 onMounted(batchPoll)
 // 화면을 열어 둔 사이에 다른 곳에서 시작된 작업도 보이게 10초마다 확인
@@ -302,6 +320,8 @@ const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['
 // DB 정보 없음: 품번 있고 가져온 정보(FC2=fc2, 그 밖=MetaTube)가 없거나 못 찾음, 또는 썸네일 없음
 // 편집에서 정한 'DB 정보 채워짐'(filled)이 있으면 그것대로
 const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.filled
+// 목록을 다시 읽으면 열린 상세 창도 같은 품번의 새 정보로
+watch(() => groups.value, gs => { const d = detail.value; if (d) { const n = gs.find(g => g.key === d.key); if (n && n !== d) detail.value = n } })
 const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
 // FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
 const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
@@ -377,7 +397,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <USwitch v-model="titleCode" size="sm" label="제목 앞 품번" />
       <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
-    <div v-if="dbOnly" class="fc2-bar">
+    <div class="fc2-bar">
       <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch?.running" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton>
       <template v-if="selecting">
         <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running" @click="picked = new Set(visible.filter(pickable).map(g => g.key))">전체 선택 ({{ visible.filter(pickable).length }})</UButton>
@@ -385,6 +405,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
         <template v-if="!batch?.running">
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('supjav')">supjav에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('javten')">FC2HUB에서 받기</UButton>
+          <UButton size="sm" icon="i-lucide-refresh-cw" :disabled="!picked.size || !!metaJob?.running" @click="refetchPicked">작품 정보 재수집</UButton>
         </template>
       </template>
       <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>
@@ -470,6 +491,13 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
             <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><a v-for="(u, ui) in supjavUrls(detail)" :key="u" :href="u" target="_blank" rel="noreferrer noopener" :title="u" class="mr-3">{{ supjavUrls(detail).length > 1 ? `열기 ${ui + 1}` : '새 탭에서 열기' }}</a></dd></template>
             <dt>파일</dt><dd><div v-for="f in detail.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }} · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
+          <div v-if="detail.code && noDb(detail)" class="flex flex-wrap gap-2">
+            <UButton size="sm" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'refetch'" :disabled="!!dBusy && dBusy !== 'refetch'" @click="detailRefetch(detail)">{{ dBusy === 'refetch' ? '가져오는 중…' : '작품 정보 재수집' }}</UButton>
+            <template v-if="detail.site === 'fc2'">
+              <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'javten'" :disabled="(!!dBusy && dBusy !== 'javten') || (!!batch?.running && dBusy !== 'javten')" @click="detailFetch(detail, 'javten')">{{ dBusy === 'javten' ? '가져오는 중…' : 'FC2HUB에서 받기' }}</UButton>
+              <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'supjav'" :disabled="(!!dBusy && dBusy !== 'supjav') || (!!batch?.running && dBusy !== 'supjav')" @click="detailFetch(detail, 'supjav')">{{ dBusy === 'supjav' ? '가져오는 중…' : 'supjav에서 받기' }}</UButton>
+            </template>
+          </div>
           <UButton v-if="detail.info?.item" icon="i-lucide-pencil" variant="soft" class="justify-self-start" @click="editorOpen = true">편집</UButton>
         </div>
       </template>
