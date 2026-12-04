@@ -127,13 +127,20 @@ export function detailRows(i: DetailItem): [string, string][] {
 }
 
 /** 값 출처 색(docs: 출처별 합치기): 둘 이상=기본, FC2DB 파랑, paipancon 주황, MetaTube FC2 보라, FC2HUB 초록, 직접 넣음 회색 테두리, 기록 없음=기본 */
-export const SRC_COLOR: Record<string, { color: string; label: string }> = { fc2db: { color: 'male', label: 'FC2DB' }, paipancon: { color: 'ehManga', label: 'paipancon' }, fc2: { color: 'ehCosplay', label: 'FC2(MetaTube·공식)' }, javten: { color: 'ehGamecg', label: 'FC2HUB' } }
-export function srcOf(f: Fc2Info | null | undefined, field: 'actors' | 'tags' | 'seller', name: string): { color: string; variant: 'soft' | 'outline' | 'link'; title: string } | null {
+export const SRC_COLOR: Record<string, { color: string; label: string; dot: string }> = { fc2db: { color: 'male', label: 'FC2DB', dot: 'var(--color-blue-500)' }, paipancon: { color: 'ehManga', label: 'paipancon', dot: 'var(--color-orange-500)' }, fc2: { color: 'ehCosplay', label: 'FC2(MetaTube·공식)', dot: 'var(--color-purple-500)' }, javten: { color: 'ehGamecg', label: 'FC2HUB', dot: 'var(--color-green-500)' } }
+const SRC_ORDER = ['fc2db', 'paipancon', 'fc2', 'javten']
+/** 이름의 출처 색. 출처 여럿이면 바탕은 첫 출처(FC2DB 우선) 색, dots에 출처마다 색. 기록 없으면 작품 정보 출처로. */
+export function srcOf(f: Fc2Info | null | undefined, field: 'actors' | 'tags' | 'seller', name: string): { color: string; variant: 'soft' | 'outline'; title: string; dots: string[] } | null {
   const m = f?.from?.[field]
   const k = m && Object.keys(m).find(x => x.toLowerCase() === name.trim().toLowerCase())
-  const s = k ? m![k] : []
-  if (s.length === 1 && SRC_COLOR[s[0]]) return { color: SRC_COLOR[s[0]].color, variant: 'soft', title: `출처: ${SRC_COLOR[s[0]].label}` }
-  if (s.length > 1) return { color: 'neutral', variant: 'link', title: `출처: ${s.map(x => SRC_COLOR[x]?.label || x).join(', ')}` }
-  if (f?.edited?.includes(field)) return { color: 'neutral', variant: 'outline', title: '직접 넣음' }
-  return null
+  let s = (k ? m![k] : []).filter(x => SRC_COLOR[x])
+  let guess = false
+  if (!s.length) {
+    if (f?.edited?.includes(field)) return { color: 'neutral', variant: 'outline', title: '직접 넣음', dots: [] }
+    if (!f) return null
+    const src = String((f as any).source || 'fc2db')
+    s = [SRC_COLOR[src] ? src : 'fc2db']; guess = true
+  }
+  s = [...new Set(s)].sort((a, b) => SRC_ORDER.indexOf(a) - SRC_ORDER.indexOf(b))
+  return { color: SRC_COLOR[s[0]].color, variant: 'soft', title: `출처: ${s.map(x => SRC_COLOR[x].label).join(', ')}${guess ? ' (작품 정보 출처로 추정)' : ''}`, dots: s.length > 1 ? s.map(x => SRC_COLOR[x].dot) : [] }
 }
