@@ -1,17 +1,17 @@
 <script lang="ts">
 // 태그·출연자·레이블·판매자 필터(라이브러리 FC2·TAPS 공용). 태그·출연자는 고른 것 모두 가진 것(AND), 레이블·판매자는 고른 것 중 하나(OR).
 export type Facet = { tags: string[]; sellers: string[]; actors: string[]; labels: string[] }
-export type FacetEntry = { tags: string[]; seller: string | null; actors: string[]; label: string | null }
+export type FacetEntry = { tags: string[]; sellers: string[]; actors: string[]; label: string | null }
 /** 즐겨찾기(라이브러리 FC2): kind tag·actor·seller·label → 필터 칸 */
 export type Favorite = { kind: 'tag' | 'actor' | 'seller' | 'label'; name: string }
 export const FAV_KEY = { tag: 'tags', actor: 'actors', seller: 'sellers', label: 'labels' } as const
-export const favHit = (e: FacetEntry, f: Favorite) => f.kind === 'tag' ? e.tags.includes(f.name) : f.kind === 'actor' ? e.actors.includes(f.name) : f.kind === 'seller' ? e.seller === f.name : e.label === f.name
+export const favHit = (e: FacetEntry, f: Favorite) => f.kind === 'tag' ? e.tags.includes(f.name) : f.kind === 'actor' ? e.actors.includes(f.name) : f.kind === 'seller' ? e.sellers.includes(f.name) : e.label === f.name
 export const emptyFacet = (): Facet => ({ tags: [], sellers: [], actors: [], labels: [] })
 export function facetOk(e: FacetEntry, s: Facet) {
-  return s.tags.every(t => e.tags.includes(t)) && s.actors.every(a => e.actors.includes(a)) && (!s.sellers.length || (!!e.seller && s.sellers.includes(e.seller)))
+  return s.tags.every(t => e.tags.includes(t)) && s.actors.every(a => e.actors.includes(a)) && (!s.sellers.length || e.sellers.some(x => s.sellers.includes(x)))
     && (!s.labels?.length || (!!e.label && s.labels.includes(e.label)))
 }
-type Fc2Like = { hold?: boolean; tags?: string[]; seller?: { name: string } | null; actors?: { name: string }[] } | null | undefined
+type Fc2Like = { hold?: boolean; tags?: string[]; seller?: { name: string } | null; sellerAlt?: { name: string }[]; actors?: { name: string }[] } | null | undefined
 type MetaLike = { missing?: boolean; genres?: string[]; actors?: string[]; label?: string | null } | null | undefined
 /** fc2·작품 정보(meta) → 필터 칸. 레이블: FC2 품번이면 'FC2', 아니면 meta.label(docs/av-meta-plan.md) */
 export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false): FacetEntry {
@@ -19,7 +19,7 @@ export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false): FacetEntr
   const m = meta && !meta.missing ? meta : null
   return {
     tags: [...new Set([...(f?.tags || []), ...(m?.genres || [])])],
-    seller: f?.seller?.name || null,
+    sellers: [...new Set([f?.seller?.name, ...(f?.sellerAlt || []).map(a => a.name)].filter((x): x is string => !!x))],
     actors: [...new Set([...(f?.actors || []).map(a => a.name), ...(m?.actors || [])])],
     label: isFc2 ? 'FC2' : m?.label || null,
   }
@@ -52,7 +52,7 @@ const counted = computed(() => {
   const add = (map: Map<string, number>, k: string) => map.set(k, (map.get(k) || 0) + 1)
   for (const e of props.list) {
     if (!facetOk(e, sel.value)) continue
-    new Set(e.tags).forEach(t => add(m.tags, t)); new Set(e.actors).forEach(a => add(m.actors, a)); if (e.seller) add(m.sellers, e.seller); if (e.label) add(m.labels, e.label)
+    new Set(e.tags).forEach(t => add(m.tags, t)); new Set(e.actors).forEach(a => add(m.actors, a)); new Set(e.sellers).forEach(x => add(m.sellers, x)); if (e.label) add(m.labels, e.label)
   }
   return m
 })

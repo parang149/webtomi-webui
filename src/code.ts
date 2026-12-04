@@ -84,7 +84,7 @@ const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)
 // nyaa 토렌트 번호(sukebei-123 / nyaa-123) → 토렌트 페이지 주소
 export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
 // FC2DB 정보(확장이 fc2db.net에서 수집, firefox-extension/docs/fc2db-plan.md)
-export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null; filled?: boolean; edited?: string[]; javtenUrl?: string; actorsHidden?: boolean }
+export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null; filled?: boolean; edited?: string[]; javtenUrl?: string; actorsHidden?: boolean; sellerAlt?: { name: string }[]; from?: Partial<Record<'actors' | 'tags' | 'seller', Record<string, string[]>>> }
 // MetaTube 작품 정보(서버가 FC2 외 품번에 채움, docs/av-meta-plan.md)
 export type MetaInfo = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; thumb?: string | null; cover?: string | null }
 // paipancon 썸네일은 서버가 VPN으로 받아 둔 주소로(VPN 없는 기기에서도 보이게)
@@ -102,7 +102,7 @@ function fc2Rows(f?: Fc2Info | null): [string, string][] {
   if (!f) return []
   if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음)']]
   if (f.missing) return [['FC2DB', '정보 없음']]
-  return [['정보 출처', (SRC[f.source || ''] || 'FC2DB') + (f.filledFrom ? f.filledFrom.split('+').map(x => ` + ${SRC[x] || x}(빈 칸)`).join('') : '')], ['판매일', f.date || ''], ['수록 시간', fmtDuration(f.duration)], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map(a => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: { code: string; sites: string[] }[], x) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map(x => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')], ['FC2HUB 주소', f.javtenUrl || '']]
+  return [['정보 출처', (SRC[f.source || ''] || 'FC2DB') + (f.filledFrom ? f.filledFrom.split('+').map(x => ` + ${SRC[x] || x}(빈 칸)`).join('') : '')], ['판매일', f.date || ''], ['수록 시간', fmtDuration(f.duration)], ['모자이크', f.mosaic || ''], ['판매자', [f.seller?.name, ...(f.sellerAlt || []).map(a => a.name)].filter(Boolean).join(' / ')], ['출연자', (f.actors || []).map(a => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: { code: string; sites: string[] }[], x) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map(x => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')], ['FC2HUB 주소', f.javtenUrl || '']]
 }
 // 수록 시간 ISO 8601(PT35M5S) → 35:05
 export const fmtDuration = (v?: string | null) => { const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$/i.exec(String(v || '').trim()); if (!m || !(m[1] || m[2] || m[3])) return v || ''; const h = +(m[1] || 0), mi = +(m[2] || 0), s = +(m[3] || 0), p = (n: number) => String(n).padStart(2, '0'); return h ? `${h}:${p(mi)}:${p(s)}` : `${mi}:${p(s)}` }
@@ -124,4 +124,16 @@ export function detailRows(i: DetailItem): [string, string][] {
   const key = (i as { codeKey?: string | null }).codeKey || ''
   const links: [string, string][] = /^\d{6,10}$/.test(key) ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
   return [...rows, ...fc2Rows(i.fc2), ...metaRows(i.meta), ...links].filter(r => r[1])
+}
+
+/** 값 출처 색(docs: 출처별 합치기): 둘 이상=기본, FC2DB 파랑, paipancon 주황, MetaTube FC2 보라, FC2HUB 초록, 직접 넣음 회색 테두리, 기록 없음=기본 */
+export const SRC_COLOR: Record<string, { color: string; label: string }> = { fc2db: { color: 'male', label: 'FC2DB' }, paipancon: { color: 'ehManga', label: 'paipancon' }, fc2: { color: 'ehCosplay', label: 'FC2(MetaTube·공식)' }, javten: { color: 'ehGamecg', label: 'FC2HUB' } }
+export function srcOf(f: Fc2Info | null | undefined, field: 'actors' | 'tags' | 'seller', name: string): { color: string; variant: 'soft' | 'outline' | 'link'; title: string } | null {
+  const m = f?.from?.[field]
+  const k = m && Object.keys(m).find(x => x.toLowerCase() === name.trim().toLowerCase())
+  const s = k ? m![k] : []
+  if (s.length === 1 && SRC_COLOR[s[0]]) return { color: SRC_COLOR[s[0]].color, variant: 'soft', title: `출처: ${SRC_COLOR[s[0]].label}` }
+  if (s.length > 1) return { color: 'neutral', variant: 'link', title: `출처: ${s.map(x => SRC_COLOR[x]?.label || x).join(', ')}` }
+  if (f?.edited?.includes(field)) return { color: 'neutral', variant: 'outline', title: '직접 넣음' }
+  return null
 }
