@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import RequestStats from './RequestStats.vue'
 import DetailScrollDebug from './DetailScrollDebug.vue'
 import WebuiAbout from './WebuiAbout.vue'
 import CompareSelect from "./OptionSelect"
@@ -168,7 +167,8 @@ async function changePassword() {
     expired();message.value='비밀번호를 변경했습니다. 새 비밀번호로 로그인하세요.'
   } catch(e) {error.value=e instanceof Error?e.message:String(e)} finally {busy.value=false}
 }
-function visibility() {if(document.visibilityState==='visible' && authenticated.value) void status()}
+function visibility() {if(document.visibilityState==='visible' && authenticated.value) {void status();void loadFc2DbMode()}}
+watch(authenticated,v=>{if(v) void loadFc2DbMode()})
 onMounted(()=>{syncScreen();void status();void loadFc2DbMode();window.addEventListener('popstate',syncScreen);window.addEventListener('hashchange',syncScreen);window.addEventListener('hitomi-auth-expired',expired);document.addEventListener('visibilitychange',visibility)})
 onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.removeEventListener('hashchange',syncScreen);window.removeEventListener('hitomi-auth-expired',expired);document.removeEventListener('visibilitychange',visibility)})
 </script>
@@ -214,7 +214,6 @@ onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.remove
             <RedditPullDebug />
             <UButton variant="outline" color="neutral" type="button" @click="notify('debug', '테스트 알림입니다.')">알림 테스트</UButton>
             <DetailScrollDebug />
-            <RequestStats />
           </div>
           <SettingsPane v-else-if="section !== 'security'" :section="section" :key="section" @library-changed="libraryRevision++" @organize="organize" />
           <div v-else class="security-content">

@@ -28,6 +28,16 @@ const prep = ref<Prep | null>(null)
 const error = ref('')
 const player = ref<HTMLElement>()
 let timer = 0
+// 플레이어 방식(설정 › 디버그, 비교용): skin=Video.js 스킨 / flat=스킨에서 유리 효과·둥근 모서리 뺌 / native=브라우저 기본 컨트롤
+const mode = localStorage.getItem('fc2-player-mode') || 'skin'
+// 놓친 프레임(브라우저 getVideoPlaybackQuality): 부드러움 비교용
+const drop = ref<{ d: number; t: number } | null>(null)
+let qTimer = 0
+function quality() {
+  const el = player.value?.querySelector('video, hlsjs-video') as any
+  const v = el?.getVideoPlaybackQuality ? el : el?.querySelector?.('video') || el?.shadowRoot?.querySelector?.('video')
+  const q = v?.getVideoPlaybackQuality?.(); if (q) drop.value = { d: q.droppedVideoFrames, t: q.totalVideoFrames }
+}
 
 const codecName = computed(() => [probe.value?.vcodec, probe.value?.acodec].filter(Boolean).join(' + ').toUpperCase())
 // 이 기기(브라우저)가 영상 코덱을 열 수 있는지 미리 확인
@@ -72,8 +82,8 @@ function onKey(e: KeyboardEvent) {
   else return
   e.preventDefault(); e.stopPropagation()
 }
-onMounted(() => { load(); window.addEventListener('keydown', onKey, true) })
-onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown', onKey, true) })
+onMounted(() => { load(); window.addEventListener('keydown', onKey, true); qTimer = window.setInterval(quality, 1000) })
+onBeforeUnmount(() => { clearTimeout(timer); clearInterval(qTimer); window.removeEventListener('keydown', onKey, true) })
 </script>
 
 <template>
@@ -81,8 +91,12 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
     <template v-else-if="probe">
       <p v-if="unsupported" role="alert" class="auth-help">이 기기(브라우저)는 {{ probe.vcodec?.toUpperCase() }} 영상을 재생하지 못할 수 있습니다.</p>
-      <video-player v-if="ready || useHls" ref="player" tabindex="-1" class="player-box">
-        <video-skin class="player-skin">
+      <div v-if="mode === 'native' && (ready || useHls)" ref="player" tabindex="-1" class="player-box">
+        <video v-if="ready" class="player-skin" controls :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
+        <hlsjs-video v-else class="player-skin" controls :src="`/api/fc2/file/${id}/hls/master.m3u8`" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="hlsFailed = true" />
+      </div>
+      <video-player v-else-if="ready || useHls" ref="player" tabindex="-1" class="player-box">
+        <video-skin :class="['player-skin', { flat: mode === 'flat' }]">
           <video v-if="ready" :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
           <hlsjs-video v-else :src="`/api/fc2/file/${id}/hls/master.m3u8`" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="hlsFailed = true" />
         </video-skin>
@@ -98,7 +112,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
         <p v-else-if="prep?.error" role="alert" class="auth-help">{{ prep.error }}</p>
         <UButton v-if="!prep?.running" icon="i-lucide-play" @click="prepare">재생 준비</UButton>
       </div>
-      <p class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분 · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
+      <p class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분<template v-if="drop"> · 놓친 프레임 {{ drop.d }} / {{ drop.t }}</template> · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
     </template>
     <p v-else class="auth-help"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 영상 정보를 읽는 중…</p>
   </div>
@@ -110,4 +124,9 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
 .player-skin{display:block;width:100%;aspect-ratio:16/9;background:#000}
 .player-skin video,.player-skin hlsjs-video{display:block;width:100%;height:100%}
 .prep{display:grid;gap:8px;padding:16px;border-radius:10px;background:var(--ui-bg-elevated)}
+</style>
+
+<style>
+/* 비교용 '효과 끈 스킨': 유리(흐림) 효과·둥근 모서리 없음 */
+video-skin.flat, video-skin.flat * { --media-backdrop-filter-surface: none !important; --media-backdrop-filter-indicator: none !important; --media-backdrop-filter-dialog: none !important; --media-border-radius: 0 !important; --media-video-border-radius: 0 !important; backdrop-filter: none !important }
 </style>

@@ -3,6 +3,7 @@ import RedditProxySettings from './RedditProxySettings.vue'
 import AppSelect from './AppSelect.vue'
 import CompareSelect from "./OptionSelect"
 import { trackLibraryTask } from './organize-job'
+import { previewName } from './name-preview'
 import { computed, onMounted, ref } from 'vue'
 import MaintenancePane from './MaintenancePane.vue'
 import ToonOrigins from './ToonOrigins.vue'
@@ -76,6 +77,8 @@ const folderTargets = [
 ] as const
 type FolderTarget = typeof folderTargets[number]['key']
 const settings = ref<Settings>()
+const hPrev = computed(() => previewName(settings.value?.preferences.name_template ?? '', 'hitomi', !!settings.value?.preferences.organize_new_hitomi))
+const ePrev = computed(() => previewName(settings.value?.preferences.ehentai_name_template ?? '', 'ehentai', false))
 const cacheSource = ref<'hitomi' | 'ehentai' | 'comics'>('hitomi')
 const cacheConfig = computed(() => cacheSource.value === 'ehentai' ? settings.value?.preferences.ehentai_cache : cacheSource.value === 'comics' ? settings.value?.preferences.comics_cache : settings.value?.preferences)
 const usageField = computed(() => cacheSource.value === 'ehentai' ? 'ehentai_cache_bytes' : cacheSource.value === 'comics' ? 'comics_cache_bytes' : 'cache_bytes')
@@ -230,7 +233,9 @@ onMounted(() => run(load))
       <label>이미지 형식<CompareSelect v-model="settings.preferences.image_format"><option value="webp">WebP</option><option value="avif">AVIF</option></CompareSelect></label>
       <label>저장 방식<CompareSelect v-model="settings.preferences.archive"><option :value="true">CBZ 압축</option><option :value="false">이미지 폴더</option></CompareSelect></label>
       <label>Hitomi 파일명 규칙<UInput v-model="settings.preferences.name_template" maxlength="512" required /></label>
+      <p class="name-preview" :class="{ bad: !hPrev.ok }">{{ hPrev.ok ? '저장 예: ' : '' }}{{ hPrev.text }}</p>
       <label>E-Hentai 파일명 규칙<UInput v-model="settings.preferences.ehentai_name_template" maxlength="512" required /></label>
+      <p class="name-preview" :class="{ bad: !ePrev.ok }">{{ ePrev.ok ? '저장 예: ' : '' }}{{ ePrev.text }}</p>
       <label class="checkbox"><USwitch v-model="settings.preferences.organize_new_hitomi" />새 Hitomi 다운로드를 ID 구간별로 저장</label>
       <label>XML 시간대<AppSelect :model-value="settings.preferences.server_offset == null ? 'auto' : String(settings.preferences.server_offset)" label="XML 시간대" :options="offsetOptions" @update:model-value="saveOffset" /></label>
       <p class="auth-help">ComicInfo.xml의 업로드 날짜와 메모(받은·갱신 시각)를 이 시간대로 적습니다. 현재 서버 시각 {{ settings.server_time }} ({{ settings.server_offset_label }})</p>
@@ -330,6 +335,7 @@ onMounted(() => run(load))
 .folder-browser{display:grid;gap:12px;padding:12px;border:0;border-radius:14px;background:var(--canvas)}
 .folder-toolbar code{font-size:12px;color:var(--muted)}
 .folder-browser ul{list-style:none;margin:0;padding:0;max-height:270px;overflow:auto}
+.name-preview{margin:-6px 0 4px;font-size:.85rem;color:var(--ui-text-muted);word-break:break-all}.name-preview.bad{color:var(--ui-error)}
 .folder-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:10px;align-items:center;text-align:left;width:100%;min-height:48px;background:transparent;border:0}
 .folder-row span{overflow-wrap:anywhere}
 .folder-row svg,.folder-row span:last-child{color:var(--accent)}
