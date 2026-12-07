@@ -1,34 +1,26 @@
 <script setup lang="ts">
+import JobProgress, { type JobState } from './JobProgress.vue'
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { keyStep, swipeBlocked, swipeStep } from './swipe-nav'
-import type { Fc2Info } from './code'
-import { fmtDuration, ppThumb, srcOf, SRC_COLOR } from './code'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ViewToggle from './ViewToggle.vue'
-import ItemEditor from './ItemEditor.vue'
-import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
+import ActorDetail from './ActorDetail.vue'
+import Fc2Detail from './Fc2Detail.vue'
+import { buildGroups, copyText, fetchLib, refetchOne, shownTitle, titleCode, type File, type Group, type Info, type LibData } from './fc2-groups'
+import { fc2DbMode } from './fc2-db-mode'
+import { actorById, loadActors } from './actors'
 import FacetBar, { emptyFacet, facetOf, facetOk, favHit, type Facet, type Favorite } from './FacetBar.vue'
-import { codeFields } from './code'
-import { buildSuggest } from './suggest'
-import { editTaps } from './vault-client'
-import { defineAsyncComponent } from 'vue'
-const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
 
-type File = { id: number; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }
 // 세로 4K 등 높이 2304 넘는 H.264는 iPhone이 제대로 못 풂(2026-12 확인, HEVC로 바꾸면 됨)
 const iphoneBad = (f: File) => f.vcodec === 'h264' && (f.height ?? 0) > 2304
 const fmt = (f: File) => [f.ext?.toUpperCase(), f.vcodec ? CODEC[f.vcodec] || f.vcodec.toUpperCase() : '', f.width ? `${f.width}×${f.height}` : '', f.fps ? `${+f.fps.toFixed(2)}fps` : '', f.duration ? `${Math.round(f.duration / 60)}분` : ''].filter(Boolean).join(' · ')
-type Meta = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null; mosaic?: string | null; makerCodes?: { code: string; site?: string | null }[]; edited?: string[]; filled?: boolean }
-type Info = { meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
-type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; thumb: string; text: string }
 
 const files = ref<File[]>([])
 const info = ref<Record<string, Info>>({})
 // 편집 자동완성: 편집 창을 열 때만 계산
-const suggest = computed(() => editorOpen.value ? buildSuggest(Object.values(info.value).map(x => (x as any).item).filter(Boolean)) : null)
+const editItems = computed(() => Object.values(info.value).map(x => (x as any).item).filter(Boolean))
 const watch_ = ref<Record<string, { count: number; last: number }>>({})
 // DB 모드(설정 › FC2 DB모드 탭): DB 제작 폴더 파일만, 영상 폴더에도 있는 품번은 '라이브러리에 있음'
 const props = defineProps<{ dbOnly?: boolean }>()
@@ -49,53 +41,8 @@ const saved = (() => { try { return JSON.parse(localStorage.getItem(PKEY) || '{}
 const page = ref<number>(Number(saved.page) || 1)
 let pageSig: string = saved.sig || ''
 const listTop = ref<HTMLElement>()
-const mobile = ref(window.matchMedia('(max-width: 639px)').matches)
 const detail = ref<Group>()
-// 제목 앞 품번(필터·정렬 칸 스위치, 기본 끔): 끄면 제목 맨 앞의 그 작품 품번만 떼서 보여 줌(괄호째, 중간·뒤 품번은 그대로). 저장된 제목은 그대로
-const titleCode = ref(localStorage.getItem('fc2-title-code') === '1')
-watch(titleCode, v => localStorage.setItem('fc2-title-code', v ? '1' : '0'))
-function stripCode(t: string, code: string | null): string {
-  if (!code) return t
-  // FC2 품번은 숫자만 저장됨 → FC2PPV·FC2를 붙인 모양도 같은 품번으로
-  if (/^\d{6,10}$/.test(code)) { for (const c of [`FC2PPV${code}`, `FC2${code}`]) { const r = stripCode(t, c); if (r !== t) return r } }
-  const want = code.replace(/[^0-9a-z]/gi, '').toUpperCase()
-  const open = /^\s*([[【(]\s*)?/.exec(t)!
-  let i = open[0].length, got = ''
-  for (; i < t.length && got.length < want.length; i++) {
-    const c = t[i]!
-    if (/[0-9a-z]/i.test(c)) got += c.toUpperCase(); else if (!/[\s_\-.]/.test(c)) return t
-  }
-  if (got !== want || /[0-9a-z]/i.test(t[i] || '')) return t
-  if (open[1]) { const close = /^\s*[\]】)]/.exec(t.slice(i)); if (!close) return t; i += close[0].length }
-  return t.slice(i).replace(/^[\s:：\-–]+/, '') || t
-}
-const shown = (g?: Group) => g ? (titleCode.value ? g.title : stripCode(g.title, g.code)) : ''
-const playing = ref<File>()
-const playingKey = ref('')
-const editorOpen = ref(false)
-const saving = ref(false)
-async function saveItem(fields: Record<string, any>) {
-  const it = detail.value?.info?.item
-  if (!it || !Object.keys(fields).length) { editorOpen.value = false; return }
-  const out: Record<string, any> = { ...fields }
-  delete out.codeManual
-  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? it.title, 'codeManual' in fields ? fields.codeManual || '' : it.codeManual || '', it.url || '', 'codeManual' in fields ? '' : it.code || ''))
-  if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
-  if (fields.status === 'done' && it.status !== 'done') out.completedAt = Date.now()
-  saving.value = true
-  try { await editTaps(it.id, out as any); editorOpen.value = false; await load(true) }
-  catch (e) { toast.add({ title: '저장하지 못했습니다', description: String(e instanceof Error ? e.message : e), color: 'error' }) }
-  finally { saving.value = false }
-}
-// 상세의 재생 버튼: 파일 이름 끝 번호(_1 -1 cd1 (1) ' 1')로 1·2…, 번호 없는 파일은 이름순으로 남은 번호
-function parts(g: Group): { label: string; file: File }[] {
-  const num = (f: File) => { const m = /(?:[_\- ]|cd|\()0*(\d{1,2})\)?$/i.exec(name(f.path).replace(/\.[^.]+$/, '')); return m ? Number(m[1]) : null }
-  const withNum = g.files.map(f => ({ f, n: num(f) }))
-  const used = new Set(withNum.map(x => x.n).filter(n => n != null))
-  let next = 1
-  for (const x of withNum.filter(x => x.n == null).sort((a, b) => a.f.path.localeCompare(b.f.path))) { while (used.has(next)) next++; x.n = next; used.add(next) }
-  return withNum.sort((a, b) => a.n! - b.n! || a.f.path.localeCompare(b.f.path)).map(x => ({ label: String(x.n), file: x.f }))
-}
+const shown = shownTitle
 // 즐겨찾기(docs/favorites-plan.md): 서버 vault.sqlite3 fc2_fav
 const favs = ref<Favorite[]>([])
 async function setFav(kind: Favorite['kind'], name: string, on: boolean) {
@@ -106,24 +53,10 @@ async function setFav(kind: Favorite['kind'], name: string, on: boolean) {
 const actorsOf = (g: Group) => fcOf(g).actors
 const favActor = (name: string) => favs.value.some(f => f.kind === 'actor' && f.name === name)
 const favOf = (g: Group) => { const e = fcOf(g); return favs.value.some(f => favHit(e, f)) }
-// 별점: 누르면 바로 저장(실패하면 되돌림)
+// 별점(카드 표시·정렬용, 바꾸기는 상세창)
 const ratingOf = (g?: Group) => (g?.info?.item?.rating ?? null) as number | null
-async function rate(g: Group | undefined, v: number | null) {
-  const it = g?.info?.item
-  if (!it) return
-  const old = it.rating ?? null
-  it.rating = v
-  try { await editTaps(it.id, { rating: v }) }
-  catch (e) { it.rating = old; toast.add({ title: '별점을 저장하지 못했습니다', description: String(e instanceof Error ? e.message : e), color: 'error' }) }
-}
-const playingGroup = computed(() => groups.value.find(g => g.key === playingKey.value))
-function play(g: Group, f: File) { playing.value = f; playingKey.value = g.key }
-// 10초 이상 재생되면 본 횟수 +1(서버), 화면에도 바로 반영
-async function onWatched() {
-  const key = playingKey.value
-  const r = await fetch('/api/fc2/watched', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })
-  if (r.ok) watch_.value = { ...watch_.value, [key]: await r.json() }
-}
+const det = ref<InstanceType<typeof Fc2Detail>>()
+function play(g: Group, f: File) { det.value?.play(g, f) }
 const layout = ref<'grid' | 'list'>(localStorage.getItem('fc2-layout') === 'grid' ? 'grid' : 'list')
 watch(layout, v => localStorage.setItem('fc2-layout', v))
 // 그리드 카드 크기(데스크톱만): 크게 280px / 작게 180px
@@ -131,25 +64,8 @@ const gridSmall = ref(localStorage.getItem('fc2-grid-size') === 'small')
 watch(gridSmall, v => localStorage.setItem('fc2-grid-size', v ? 'small' : 'large'))
 const toast = useToast()
 const fc2db = (c: string) => `https://fc2db.net/work/${c}/`
-const ppPage = (c: string) => `https://paipancon.com/fc2daily/detail/FC2-PPV-${c}`
-const srcToast = (g: Group, field: 'actors' | 'tags' | 'seller', name: string) => toast.add({ title: name, description: srcOf(g.info?.fc2, field, name)?.title || '출처 기록 없음' })
-/** 상세 이름 버튼 모양: 출처 하나면 그 색(soft), 여럿·기록 없음은 기본(link 또는 base), 직접 넣음은 회색 테두리. 마우스 올리면 출처 */
-const sb = (g: Group, field: 'actors' | 'tags' | 'seller', name: string, base: 'soft' | 'link' = 'link') => { const s = srcOf(g.info?.fc2, field, name); return s ? { color: s.color as any, variant: s.variant, title: s.title } : { color: 'neutral' as const, variant: base } }
-const dots = (g: Group, field: 'actors' | 'tags' | 'seller', name: string) => srcOf(g.info?.fc2, field, name)?.dots || []
 const fc2page = (c: string) => `https://adult.contents.fc2.com/article/${c}/`
-// HTTP(LAN)에선 clipboard API가 없어 임시 입력칸으로 복사. 메뉴가 닫히며 포커스를 가져가므로 한 틱 뒤에, 열린 창(dialog) 안에 붙여서
-function copy(text: string, what: string) {
-  setTimeout(async () => {
-    let ok = false
-    try { await navigator.clipboard.writeText(text); ok = true } catch {
-      const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;opacity:0;top:0;left:0'
-      ;(document.querySelector('[role=dialog]') || document.body).append(t); t.focus(); t.select(); t.setSelectionRange(0, text.length)
-      try { ok = document.execCommand('copy') } catch { ok = false }
-      t.remove()
-    }
-    toast.add(ok ? { title: `${what} 복사함`, description: text, duration: 1500 } : { title: '복사하지 못했습니다', description: text, color: 'error' })
-  }, 50)
-}
+const copy = (text: string, what: string) => copyText(text, what, toast)
 function menu(g: Group) {
   const items: any[] = [{ label: '재생', icon: 'i-lucide-play', onSelect: () => play(g, g.files[0]) }, { label: '상세 보기', icon: 'i-lucide-info', onSelect: () => { detail.value = g } }]
   const m = g.info?.meta
@@ -161,14 +77,21 @@ function menu(g: Group) {
 }
 const facet = ref<Facet>((() => { try { const v = JSON.parse(localStorage.getItem(props.dbOnly ? 'fc2db-facet' : 'fc2-facet') || 'null'); return v?.tags ? { ...emptyFacet(), ...v } : emptyFacet() } catch { return emptyFacet() } })())
 // 상세에서 태그·판매자·출연자를 누르면 필터에 추가
-function addFacet(key: keyof Facet, name: string) { detail.value = undefined; if (!facet.value[key].includes(name)) facet.value = { ...facet.value, [key]: [...facet.value[key], name] } }
-const rows = computed(() => {
-  const f = detail.value?.info?.fc2
-  if (!f || f.hold) return []
-  return ([['판매일', f.date], ['수록 시간', fmtDuration(f.duration)], ['모자이크', f.mosaic], ['판매원 품번', (f.makerCodes || []).map(m => m.site ? `${m.code} (${m.site})` : m.code).join(', ')]] as [string, string | null | undefined][]).filter(r => r[1])
+const actorId = ref<number | null>(null)
+// 배우 상세 작품 칸: 이 화면 작품 + 다른 쪽(라이브러리 ↔ DB 폴더) 작품 합침. 다른 쪽 작품은 받아 둔 목록으로 상세창을 바로 엶
+const otherLib = ref<LibData | null>(null); let otherLoaded = false
+watch(actorId, id => { if (id == null || otherLoaded || !(props.dbOnly || fc2DbMode.value)) return; otherLoaded = true; void fetchLib(!props.dbOnly).then(d => { otherLib.value = d }) })
+const actorWorks = computed(() => {
+  const a = actorId.value == null ? undefined : actorById.value.get(actorId.value); if (!a) return []
+  const has = (g: Group) => fcOf(g).actors.includes(a.name)
+  const own = groups.value.filter(has).map(g => ({ key: g.key, code: g.code, title: shown(g), thumb: g.thumb ? bust(g.thumb) : null, db: !!props.dbOnly }))
+  const have = new Set(own.map(w => w.key))
+  const other = (otherLib.value?.groups || []).filter(g => has(g) && !have.has(g.key)).map(g => ({ key: g.key, code: g.code, title: shown(g), thumb: g.thumb || null, db: !props.dbOnly }))
+  return props.dbOnly ? [...other, ...own] : [...own, ...other]
 })
+function actorOpen(key: string, db?: boolean) { actorId.value = null; const g = (!!db !== !!props.dbOnly ? otherLib.value?.groups : groups.value)?.find(x => x.key === key); if (g) detail.value = g }
+function addFacet(key: keyof Facet, name: string) { detail.value = undefined; if (!facet.value[key].includes(name)) facet.value = { ...facet.value, [key]: [...facet.value[key], name] } }
 
-const name = (p: string) => p.split('/').pop() || p
 const size = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`
 const day = (ms: number) => new Date(ms).toLocaleDateString()
 
@@ -182,6 +105,7 @@ async function load(quiet = false) {
     const r = await fetch(`/api/fc2/library${dq}`)
     if (!r.ok) throw new Error('불러오지 못했습니다.')
     const d = await r.json()
+    void loadActors(true)
     files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
   } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { if (!quiet) loading.value = false }
@@ -196,7 +120,9 @@ function liveReload() {
 onMounted(() => { events = new EventSource('/api/taps/events'); events.addEventListener('vault', liveReload) })
 onUnmounted(() => { events?.close(); window.clearTimeout(liveTimer) })
 // 작품 정보(MetaTube) 가져오기: 한 번 누르면 시작, 다시 누르면 정지
-const metaJob = ref<{ running: boolean; done: number; total: number; ok?: number; missing?: number; failed?: number; note?: string } | null>(null)
+const metaJob = ref<JobState | null>(null)
+const metaShown = ref(false)
+function openCode(c: string) { const g = groups.value.find(x => x.code === c || x.key === c); if (g) detail.value = g }
 // 끝나면 결과 알림(가져올 것이 없으면 바로 끝나서 아무 변화가 없어 보였음)
 function metaDone() {
   const j = metaJob.value
@@ -208,7 +134,7 @@ async function metaPoll() {
   window.clearTimeout(metaTimer)
   const was = metaJob.value?.running
   try { const r = await fetch('/api/meta/status'); if (r.ok) metaJob.value = (await r.json()).job } catch { /* 무시 */ }
-  if (metaJob.value?.running) metaTimer = window.setTimeout(metaPoll, 2000)
+  if (metaJob.value?.running) { metaShown.value = true; metaTimer = window.setTimeout(metaPoll, 2000) }
   else if (was) { void load(); metaDone() }
 }
 // DB 보기 시험: 연결된 확장이 새 탭에서 supjav 품번 검색 → FC2 최신 글을 빈 칸만 채움
@@ -239,28 +165,12 @@ async function batchPoll() {
   const b: Batch | null = await fetch('/api/vault-batch').then(r => r.ok ? r.json() : null).catch(() => batch.value)
   batch.value = b
   if (b?.running) batchTimer = window.setTimeout(batchPoll, 2000)
-  else if (b && b.id !== seenBatch) {
+  else if (b && b.id !== seenBatch && b.id !== localStorage.getItem('fc2-batch-seen')) {
     seenBatch = b.id; localStorage.setItem('fc2-batch-seen', b.id)
     toast.add({ title: batchSummary(b), color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
     if (was) { selecting.value = false; picked.value = new Set(); void load() }
   }
-  if (!b?.running && (dBusy.value === 'supjav' || dBusy.value === 'javten')) dBusy.value = ''
 }
-// 상세 창 버튼(DB 정보 없는 작품): 진행 중 표시, 끝나면 목록을 다시 읽어 열린 상세 창도 새 정보로
-const dBusy = ref('')
-// paipancon이 출연자를 가렸던 작품: paipancon만 한 번 다시 읽음(자동 반복 없음)
-async function ppActors(g: Group) {
-  dBusy.value = 'pp'
-  try {
-    const res = await fetch(`/api/fc2/paipancon-actors/${encodeURIComponent(g.code!)}`, { method: 'POST' })
-    const r = await res.json().catch(() => ({})) as { hidden?: boolean; actors?: { name: string }[]; error?: string }
-    if (!res.ok || !r.actors) throw new Error(r.error || `HTTP ${res.status}`)
-    if (r.actors.length) { toast.add({ title: `출연자: ${r.actors.map(a => a.name).join(', ')}`, color: 'success' }); await load() }
-    else toast.add({ title: r.hidden ? '이번에도 가려져 있습니다. 나중에 다시 눌러 보세요.' : 'paipancon에 출연자 정보가 없습니다.', color: 'warning' })
-  } catch (e) { toast.add({ title: e instanceof Error ? e.message : String(e), color: 'error' }) } finally { dBusy.value = '' }
-}
-async function detailRefetch(g: Group) { dBusy.value = 'refetch'; try { await refetch(g) } finally { dBusy.value = '' } }
-async function detailFetch(g: Group, site: string) { dBusy.value = site; await batchStart(site, [g.code!]); if (!batch.value?.running) dBusy.value = '' }
 async function batchStart(site: string, codes: string[]) {
   const r = await fetch('/api/vault-batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, codes, target: cmdTarget.value === 'auto' ? null : cmdTarget.value }) }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}
@@ -288,18 +198,7 @@ onMounted(batchPoll)
 let idleTimer = 0
 onMounted(() => { idleTimer = window.setInterval(() => { if (!scan.value?.running) void scanPoll(); if (!metaJob.value?.running) void metaPoll(); if (!batch.value?.running) void batchPoll() }, 10000) })
 onUnmounted(() => { window.clearInterval(idleTimer); window.clearTimeout(batchTimer) })
-// 보관함 항목의 supjav 주소(대표 주소 + 다른 주소)
-function supjavUrls(g: Group): string[] {
-  const it = g.info?.item
-  return [...new Set([it?.url, ...(Array.isArray(it?.urls) ? it.urls : [])])].filter((u): u is string => typeof u === 'string' && /^https:\/\/supjav\.com\//.test(u))
-}
-async function refetch(g: Group) {
-  toast.add({ title: `${g.code} 작품 정보를 다시 가져오는 중…`, duration: 1500 })
-  const r = await fetch(`/api/meta/refetch/${encodeURIComponent(g.key)}`, { method: 'POST' }).catch(() => null)
-  const d = await r?.json().catch(() => ({})) ?? {}
-  if (!r?.ok) toast.add({ title: d.error === 'MetaTube를 먼저 켜세요.' ? '설정 › FC2 폴더 › 작품 정보(MetaTube)에서 설치하고 켜 주세요.' : d.error || '다시 가져오지 못했습니다', color: 'error' })
-  else { toast.add({ title: d.missing ? `${g.code} 정보를 찾지 못했습니다${d.kept ? ' (기존 정보 그대로)' : ''}` : `${g.code} 작품 정보 갱신`, color: d.missing ? 'warning' : 'success', duration: 2000 }); await load() }
-}
+async function refetch(g: Group) { if (await refetchOne(g, toast)) await load() }
 async function metaToggle() {
   const r = await fetch(metaJob.value?.running ? '/api/meta/stop' : '/api/meta/collect', { method: 'POST' })
   const d = await r.json().catch(() => ({}))
@@ -330,24 +229,7 @@ onMounted(scanPoll)
 onMounted(metaPoll)
 onUnmounted(() => { window.clearTimeout(metaTimer); window.clearTimeout(scanTimer) })
 
-const groups = computed<Group[]>(() => {
-  const map = new Map<string, Group>()
-  for (const f of files.value) {
-    const key = f.key ?? f.code ?? `${f.root}/${f.path}`
-    let g = map.get(key)
-    if (!g) {
-      const i = f.code ? info.value[f.key ?? f.code] : undefined
-      const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
-      const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
-      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || name(f.path), thumb: ppThumb(fc2?.thumb) || i?.thumb || (meta?.edited?.includes('thumb') && meta.thumb ? meta.thumb : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
-      g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
-      map.set(key, g)
-    }
-    g.files.push(f); g.size += f.size; g.mtime = Math.max(g.mtime, f.mtime)
-    g.text += '\n' + f.path.toLowerCase()
-  }
-  return [...map.values()].sort((a, b) => b.mtime - a.mtime)
-})
+const groups = computed<Group[]>(() => buildGroups(files.value, info.value))
 const roots = computed(() => [{ value: 'all', label: '전체 폴더' }, ...[...new Set(files.value.map(f => f.root))].map(r => ({ value: r, label: r }))])
 const KIND_TEST: Record<string, (f: File) => boolean> = { h264: f => f.vcodec === 'h264', hevc: f => f.vcodec === 'hevc', av1: f => f.vcodec === 'av1', mp4: f => f.ext === 'mp4', mkv: f => f.ext === 'mkv', other: f => !/\.(mp4|mkv|m4v)$/i.test(f.path), iphone: iphoneBad, noprobe: f => !f.vcodec }
 const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['av1', 'AV1'], ['mp4', 'MP4'], ['mkv', 'MKV'], ['other', 'AVI·WMV 등'], ['iphone', 'iPhone 재생 주의'], ['noprobe', '코덱 정보 없음']]
@@ -413,35 +295,18 @@ watch(pageSize, v => localStorage.setItem('fc2-page-size', String(v)))
 watch(page, () => { savePage(); const el = listTop.value; if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' }) })
 // 상세창 이전·다음: 필터·정렬된 목록 전체를 차례로, 닫으면 그 작품이 있는 페이지로
 const dIndex = computed(() => detail.value ? visible.value.findIndex(g => g.key === detail.value!.key) : -1)
-const dBody = ref<HTMLElement>()
-function step(d: number) {
-  if (!detail.value || dBusy.value || editorOpen.value || playing.value) return
-  const g = visible.value[dIndex.value + d]; if (!g) return
-  detail.value = g
-  const n = visible.value[dIndex.value + d]; if (n?.thumb) new Image().src = bust(n.thumb)
-  const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (!box) return
-  if (localStorage.getItem('fc2-detail-scroll') !== 'keep') { box.scrollTo({ top: 0 }); return }
-  const top = box.scrollTop, bottom = top > 0 && top + box.clientHeight >= box.scrollHeight - 4
-  stick = bottom; nextTick(() => { box.scrollTop = bottom ? box.scrollHeight : top })
-}
-// 맨 아래 유지: 썸네일이 늦게 뜨면 높이가 바뀌므로 한 번 더 맞춤
-let stick = false
-function onThumb() { if (!stick) return; stick = false; const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (box) box.scrollTop = box.scrollHeight
-}
+function step(d: number) { const g = visible.value[dIndex.value + d]; if (!g) return; detail.value = g; const n = visible.value[dIndex.value + d]; if (n?.thumb) new Image().src = bust(n.thumb) }
 function closeDetail() { const i = dIndex.value; detail.value = undefined; if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1 }
-function onKey(e: KeyboardEvent) { if (!detail.value) return; const d = keyStep(e); if (d) { e.preventDefault(); step(d) } }
-let touch: { x: number; y: number } | null = null
-function tStart(e: TouchEvent) { touch = e.touches.length === 1 && !swipeBlocked(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }
-function tEnd(e: TouchEvent) { if (!touch) return; const t = e.changedTouches[0]; const d = swipeStep(t.clientX - touch.x, t.clientY - touch.y); touch = null; if (d) step(d) }
-const mq = window.matchMedia('(max-width: 639px)'); const onMq = () => { mobile.value = mq.matches }
-onMounted(() => { window.addEventListener('keydown', onKey); mq.addEventListener('change', onMq) })
-onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEventListener('change', onMq) })
 const minRatingItems = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value)); return MIN_RATINGS.map(o => ({ ...o, suffix: r.filter(g => ratingOk(ratingOf(g), o.value)).length.toLocaleString() })) })
 // 필터 모두 해제(정렬·보기 방식은 그대로)
 function resetFilters() { q.value = ''; root.value = 'all'; site.value = 'all'; kind.value = 'all'; minRating.value = 'all'; facet.value = emptyFacet() }
 // 보던 상세창 기억: 열려 있으면 그 작품 키, 닫으면 지움 → 목록을 처음 읽으면 다시 엶
 const DKEY = FP + 'detail'
 watch(detail, d => { if (d) localStorage.setItem(DKEY, d.key); else localStorage.removeItem(DKEY) })
+let pending = ''
+watch(groups, gs => { if (pending && gs.length) { const k = pending; pending = ''; open(k) } })
+function open(key: string) { if (!groups.value.length) { pending = key; return } const g = groups.value.find(x => x.key === key); if (g) detail.value = g; else toast.add({ title: '라이브러리 목록에 없는 작품입니다' }) }
+defineExpose({ open })
 const stopRestore = watch(groups, gs => { if (!gs.length) return; stopRestore(); const k = localStorage.getItem(DKEY); const g = k ? visible.value.find(x => x.key === k) : undefined; if (g && !detail.value) detail.value = g })
 const activeFilters = computed(() => [root.value, site.value, kind.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
 </script>
@@ -456,6 +321,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <span v-if="layout === 'grid'" class="grid-size" role="group" aria-label="카드 크기"><UButton size="xs" :variant="gridSmall ? 'outline' : 'solid'" color="neutral" @click="gridSmall = false">크게</UButton><UButton size="xs" :variant="gridSmall ? 'solid' : 'outline'" color="neutral" @click="gridSmall = true">작게</UButton></span>
       <ViewToggle v-model="layout" label="FC2 보기 방식" />
     </div>
+    <JobProgress v-if="metaJob && metaShown" :job="metaJob" title="작품 정보 가져오기" @stop="metaToggle" @close="metaShown = false" @open="openCode" />
     <FilterFold storage-key="fc2-filter-open" :active="activeFilters">
       <div class="fc2-bar">
         <UButton v-if="activeFilters || q" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" @click="resetFilters">필터 모두 해제</UButton>
@@ -521,69 +387,8 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       </li>
     </ul>
     <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
-    <UModal :open="!!detail" :title="shown(detail)" :fullscreen="mobile" :ui="{ title: 'pe-10' }" @update:open="v => { if (!v) closeDetail() }">
-      <template #body>
-        <div v-if="detail" ref="dBody" class="fc2-detail" @touchstart.passive="tStart" @touchend="tEnd">
-          <div class="detail-nav"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="dIndex <= 0 || !!dBusy" @click="step(-1)" /><span class="text-sm text-muted">{{ dIndex + 1 }} / {{ visible.length.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="dIndex < 0 || dIndex >= visible.length - 1 || !!dBusy" @click="step(1)" /></div>
-          <img v-if="detail.thumb" :src="bust(detail.thumb)" alt="" referrerpolicy="no-referrer" @load="onThumb" />
-          <div class="play-row">
-            <UButton v-if="detail.files.length === 1" icon="i-lucide-play" @click="play(detail, detail.files[0])">재생</UButton>
-            <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(detail)" :key="p.file.id" icon="i-lucide-play" :title="name(p.file.path)" @click="play(detail, p.file)">{{ p.label }}</UButton></template>
-          </div>
-          <dl>
-            <template v-if="detail.code"><dt>품번</dt><dd>{{ codeLabel(detail) }} <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-copy" aria-label="품번 복사" @click="copy(detail.code, '품번')" /></dd></template>
-            <template v-if="detail.info?.item"><dt>별점</dt><dd><StarRating :model-value="ratingOf(detail)" label="별점" @update:model-value="v => rate(detail, v)" /></dd></template>
-            <template v-if="watch_[detail.key]"><dt>본 횟수</dt><dd>{{ watch_[detail.key].count }}회 · 마지막 {{ new Date(watch_[detail.key].last).toLocaleString() }}</dd></template>
-            <template v-else><dt>본 횟수</dt><dd>안 봄</dd></template>
-            <template v-for="r in rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd>{{ r[1] }}</dd></template>
-            <template v-if="detail.info?.fc2?.seller"><dt>판매자</dt><dd class="tag-list"><UButton v-for="n in [detail.info.fc2.seller.name, ...(detail.info.fc2.sellerAlt || []).map(a => a.name)]" :key="n" size="xs" v-bind="sb(detail, 'seller', n)" @contextmenu.prevent="srcToast(detail, 'seller', n)" @click="addFacet('sellers', n)"><span v-for="(c, i) in dots(detail, 'seller', n)" :key="i" class="src-dot" :style="{ background: c }" />{{ n }}</UButton><span v-if="detail.info.fc2.sellerAlt?.length" class="text-xs text-muted">(첫 이름이 대표, 나머지는 다른 출처 이름)</span></dd></template>
-            <template v-if="detail.info?.fc2?.actors?.length"><dt>출연자</dt><dd><UButton v-for="a in detail.info.fc2.actors" :key="a.name" size="xs" v-bind="sb(detail, 'actors', a.name)" @contextmenu.prevent="srcToast(detail, 'actors', a.name)" @click="addFacet('actors', a.name)"><span v-for="(c, i) in dots(detail, 'actors', a.name)" :key="i" class="src-dot" :style="{ background: c }" />{{ a.name }}</UButton></dd></template>
-            <template v-else-if="detail.info?.fc2?.actorsHidden"><dt>출연자</dt><dd class="flex flex-wrap items-center gap-2"><span class="text-sm text-warning">paipancon에서 가려져 아직 못 읽음</span><UButton size="xs" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'pp'" :disabled="!!dBusy" @click="ppActors(detail)">paipancon에서 다시 불러오기</UButton></dd></template>
-            <template v-if="detail.info?.fc2?.tags?.length"><dt>태그</dt><dd class="tag-list"><UButton v-for="t in detail.info.fc2.tags" :key="t" size="xs" v-bind="sb(detail, 'tags', t, 'soft')" @contextmenu.prevent="srcToast(detail, 'tags', t)" @click="addFacet('tags', t)"><span v-for="(c, i) in dots(detail, 'tags', t)" :key="i" class="src-dot" :style="{ background: c }" />{{ t }}</UButton></dd></template>
-            <template v-if="detail.site !== 'fc2'">
-              <template v-for="m in [detail.info?.meta]" :key="'m'">
-                <template v-if="m && !m.missing && !m.error">
-                  <template v-if="m.label"><dt>레이블</dt><dd><UButton size="xs" variant="link" @click="addFacet('labels', m.label)">{{ m.label }}</UButton><span v-if="m.maker && m.maker !== m.label" class="text-muted"> ({{ m.maker }})</span></dd></template>
-                  <template v-if="m.maker && !m.label"><dt>메이커</dt><dd>{{ m.maker }}</dd></template>
-                  <template v-if="m.mosaic"><dt>모자이크</dt><dd>{{ m.mosaic }}</dd></template>
-                  <template v-if="m.makerCodes?.length"><dt>판매원 품번</dt><dd>{{ m.makerCodes.map(x => x.site ? `${x.code} (${x.site})` : x.code).join(', ') }}</dd></template>
-                  <template v-if="m.series"><dt>시리즈</dt><dd>{{ m.series }}</dd></template>
-                  <template v-if="m.date"><dt>판매일</dt><dd>{{ m.date }}</dd></template>
-                  <template v-if="m.duration"><dt>수록 시간</dt><dd>{{ fmtDuration(m.duration) }}</dd></template>
-                  <template v-if="m.actors?.length"><dt>출연자</dt><dd><UButton v-for="a in m.actors" :key="a" size="xs" variant="link" @click="addFacet('actors', a)">{{ a }}</UButton></dd></template>
-                  <template v-if="m.genres?.length"><dt>태그</dt><dd class="tag-list"><UButton v-for="t in m.genres" :key="t" size="xs" variant="soft" color="neutral" @click="addFacet('tags', t)">{{ t }}</UButton></dd></template>
-                  <template v-if="m.provider"><dt>정보 출처</dt><dd>{{ m.provider }} (MetaTube)</dd></template>
-                  <template v-if="m.homepage && /^https?:\/\//.test(m.homepage)"><dt>주소</dt><dd><a :href="m.homepage" target="_blank" rel="noreferrer noopener">{{ m.provider }}</a></dd></template>
-                </template>
-                <template v-else-if="m?.missing"><dt>작품 정보</dt><dd>찾지 못함 (7일 뒤 다시 시도)</dd></template>
-                <template v-else-if="m?.error"><dt>작품 정보</dt><dd>가져오기 실패: {{ m.error }}</dd></template>
-                <template v-else-if="detail.code"><dt>작품 정보</dt><dd>아직 안 가져옴 (설정 › FC2 폴더 › MetaTube)</dd></template>
-              </template>
-            </template>
-            <template v-if="detail.info?.fc2?.hold"><dt>FC2 정보</dt><dd>보류 (fc2db·FC2 모두 없음)</dd></template>
-            <template v-else-if="detail.code && detail.site === 'fc2' && !detail.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
-            <template v-if="detail.code && detail.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(detail.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(detail.code)" target="_blank" rel="noreferrer noopener">FC2</a> · <a :href="ppPage(detail.code)" target="_blank" rel="noreferrer noopener">paipancon 새창에서 열기 ↗</a></dd></template>
-            <template v-if="detail.info?.fc2"><dt>출처 색</dt><dd class="flex flex-wrap items-center gap-1 text-xs"><UBadge v-for="(c, k) in SRC_COLOR" :key="k" size="sm" variant="soft" :color="(c.color as any)">{{ c.label }}</UBadge><UBadge size="sm" variant="outline" color="neutral">직접 넣음</UBadge><span class="text-muted">· 점 = 그 이름을 준 출처(여럿일 때)</span></dd></template>
-            <template v-if="detail.info?.fc2?.javtenUrl"><dt>FC2HUB</dt><dd><a :href="detail.info.fc2.javtenUrl" target="_blank" rel="noreferrer noopener" :title="detail.info.fc2.javtenUrl">새 탭에서 열기</a></dd></template>
-            <template v-if="supjavUrls(detail).length"><dt>supjav</dt><dd><a v-for="(u, ui) in supjavUrls(detail)" :key="u" :href="u" target="_blank" rel="noreferrer noopener" :title="u" class="mr-3">{{ supjavUrls(detail).length > 1 ? `열기 ${ui + 1}` : '새 탭에서 열기' }}</a></dd></template>
-            <dt>파일</dt><dd><div v-for="f in detail.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }} · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
-          </dl>
-          <div v-if="detail.code" class="flex flex-wrap gap-2">
-            <UButton size="sm" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'refetch'" :disabled="!!dBusy && dBusy !== 'refetch'" @click="detailRefetch(detail)">{{ dBusy === 'refetch' ? '가져오는 중…' : '작품 정보 재수집' }}</UButton>
-            <template v-if="detail.site === 'fc2'">
-              <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'javten'" :disabled="(!!dBusy && dBusy !== 'javten') || (!!batch?.running && dBusy !== 'javten')" @click="detailFetch(detail, 'javten')">{{ dBusy === 'javten' ? '가져오는 중…' : 'FC2HUB에서 받기' }}</UButton>
-              <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'supjav'" :disabled="(!!dBusy && dBusy !== 'supjav') || (!!batch?.running && dBusy !== 'supjav')" @click="detailFetch(detail, 'supjav')">{{ dBusy === 'supjav' ? '가져오는 중…' : 'supjav에서 받기' }}</UButton>
-            </template>
-          </div>
-          <UButton v-if="detail.info?.item" icon="i-lucide-pencil" variant="soft" class="justify-self-start" @click="editorOpen = true">편집</UButton>
-        </div>
-      </template>
-    </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="detail?.info?.item || null" :busy="saving" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
-    <UModal :open="!!playing" :title="playing ? name(playing.path) : ''" :ui="{ content: 'sm:max-w-5xl', title: 'pe-10' }" @update:open="v => { if (!v) playing = undefined }">
-      <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched" />
-        <div v-if="playingGroup?.info?.item" class="player-rating"><StarRating :model-value="ratingOf(playingGroup)" label="별점" @update:model-value="v => rate(playingGroup, v)" /></div></template>
-    </UModal>
+    <Fc2Detail ref="det" :group="detail" :views="watch_" :nav="dIndex >= 0 ? { index: dIndex, total: visible.length } : null" filterable :items="editItems" :thumb-src="bust" @close="closeDetail" @step="step" @filter="addFacet" @actor="id => actorId = id" @changed="q => load(q)" @watched="(k, w) => watch_ = { ...watch_, [k]: w }" />
+    <ActorDetail :id="actorId" filterable :works="actorWorks" @close="actorId = null" @filter="n => { actorId = null; addFacet('actors', n) }" @open="actorOpen" />
   </section>
 </template>
 

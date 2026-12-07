@@ -11,6 +11,7 @@ export function facetOk(e: FacetEntry, s: Facet) {
   return s.tags.every(t => e.tags.includes(t)) && s.actors.every(a => e.actors.includes(a)) && (!s.sellers.length || e.sellers.some(x => s.sellers.includes(x)))
     && (!s.labels?.length || (!!e.label && s.labels.includes(e.label)))
 }
+import { repNames } from './actors'
 type Fc2Like = { hold?: boolean; tags?: string[]; seller?: { name: string } | null; sellerAlt?: { name: string }[]; actors?: { name: string }[] } | null | undefined
 type MetaLike = { missing?: boolean; genres?: string[]; actors?: string[]; label?: string | null } | null | undefined
 /** fc2·작품 정보(meta) → 필터 칸. 레이블: FC2 품번이면 'FC2', 아니면 meta.label(docs/av-meta-plan.md) */
@@ -20,7 +21,7 @@ export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false): FacetEntr
   return {
     tags: [...new Set([...(f?.tags || []), ...(m?.genres || [])])],
     sellers: [...new Set([f?.seller?.name, ...(f?.sellerAlt || []).map(a => a.name)].filter((x): x is string => !!x))],
-    actors: [...new Set([...(f?.actors || []).map(a => a.name), ...(m?.actors || [])])],
+    actors: repNames([...(f?.actors || []).map(a => a.name), ...(m?.actors || [])]),
     label: isFc2 ? 'FC2' : m?.label || null,
   }
 }

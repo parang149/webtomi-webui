@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import JobProgress from './JobProgress.vue'
 // MetaTube(FC2 외 작품 정보, docs/av-meta-plan.md): 설치·켜기·품번 시험 조회·가져오기 진행
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
@@ -47,7 +48,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     </div>
     <p class="auth-help">VPN 프록시: {{ st?.proxy ? '사용 중' : '사용 안 함' }} · 설정 › 네트워크 › VPN 프록시에서 MetaTube를 체크하면 작품 정보·썸네일 요청이 프록시로 나갑니다.</p>
     <p v-if="st?.proxyError" role="alert" class="auth-help">{{ st.proxyError }}</p>
-    <p v-if="st?.job.running" role="status" class="auth-help">가져오는 중 {{ st.job.done }}/{{ st.job.total }} · {{ st.job.current }}</p>
+    <JobProgress v-if="st?.job.running" :job="st.job" title="작품 정보 가져오기" @stop="collect" />
     <p v-else-if="st?.job.finished_at" class="auth-help">마지막 {{ when(st.job.finished_at) }} · 가져옴 {{ st.job.ok }} · 못 찾음 {{ st.job.missing }} · 실패 {{ st.job.failed }}</p>
     <form v-if="st?.enabled" class="row" @submit.prevent="lookup">
       <UInput v-model="code" placeholder="품번 시험 조회 (예: SONE-778, 010826_01-10MU)" class="grow" />

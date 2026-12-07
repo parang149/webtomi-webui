@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import CompareSelect from "./OptionSelect"
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { organizeJob } from './organize-job'
 import CopyValue from './CopyValue.vue'
+import LiveLog from './LiveLog.vue'
 
 const props = defineProps<{ logs?: boolean }>()
 const emit = defineEmits<{ organize: [string, boolean, number] }>()
 type PreviewItem = { source: string; folder: string; skip: string | null }
 type Preview = { token: string; eligible: number; skipped: number; old_folders: number; root: string; items: PreviewItem[] }
-type Log = { id: number; time: string; kind: string; status: string; message: string; source: string; destination: string }
+type Log = { id: number; time: string; kind: string; status: string; message: string; source: string; destination: string; count?: number; last_time?: string | null }
 const preview = ref<Preview>()
 const previewQuery = ref('')
 const previewFilter = ref('all')
@@ -74,18 +75,42 @@ function loadLogs(next = 0) {
     page.value = next
   })
 }
-onMounted(() => { if (props.logs) loadLogs() })
+const logTab = ref<'saved' | 'live'>(localStorage.getItem('log-tab') === 'live' ? 'live' : 'saved')
+watch(logTab, v => localStorage.setItem('log-tab', v))
+const auto = ref(false)
+const summary = ref<{ error: number; warn: number; rateLimited: number }>()
+const loadSummary = async () => { try { summary.value = await request('/api/logs/summary') } catch { /* 무시 */ } }
+let autoTimer = 0
+watch(auto, on => { clearInterval(autoTimer); if (on) autoTimer = window.setInterval(() => { if (!busy.value && logTab.value === 'saved') { loadLogs(page.value); void loadSummary() } }, 5000) })
+onUnmounted(() => clearInterval(autoTimer))
+async function clearOld() {
+  const d = window.prompt('며칠 지난 로그를 지울까요? (0 = 전부)', '7')
+  if (d == null || !/^\d+$/.test(d.trim())) return
+  if (!window.confirm(d.trim() === '0' ? '저장된 로그를 전부 지울까요? 되돌릴 수 없습니다.' : `${d.trim()}일 지난 로그를 지울까요? 되돌릴 수 없습니다.`)) return
+  await fetch(`/api/logs?days=${d.trim()}`, { method: 'DELETE' })
+  loadLogs(); void loadSummary()
+}
+const AREAS = ['Hitomi', 'E-Hentai', '만화', 'Reddit', 'FC2', 'MetaTube', '배우', '보관함', '다운로드', '라이브러리', 'API', '시스템', '정리', '설정', '서버', '라이브러리 API']
+onMounted(() => { if (props.logs) { loadLogs(); void loadSummary() } })
 </script>
 
 <template>
   <section class="maintenance">
     <template v-if="logs">
+      <UTabs v-model="logTab" :content="false" size="sm" :items="[{ label: '저장 로그', value: 'saved' }, { label: '실시간', value: 'live' }]" />
+      <LiveLog v-if="logTab === 'live'" />
+      <template v-else>
+      <p v-if="summary" class="text-sm">최근 1시간 · <span class="text-error">오류 {{ summary.error }}</span> · <span class="text-warning">경고 {{ summary.warn }}</span><template v-if="summary.rateLimited"> (요청 너무 많음 429: {{ summary.rateLimited }})</template></p>
       <form class="actions" @submit.prevent="loadLogs()">
-        <label>검색어 <UInput v-model="filters.q" type="search" maxlength="200" placeholder="메시지, 작품 ID, 경로" /></label>
-        <label>작업 <CompareSelect v-model="filters.kind"><option value="">전체</option><option>정리</option><option>다운로드</option><option>설정</option><option>서버</option><option>라이브러리 API</option></CompareSelect></label>
-        <label>결과 <CompareSelect v-model="filters.status"><option value="">전체</option><option>완료</option><option>오류</option><option>건너뜀</option><option>진행 중</option></CompareSelect></label>
-        <label>날짜 (UTC) <UInput v-model="filters.date" type="date" /></label>
+        <label>검색어 <UInput v-model="filters.q" type="search" maxlength="200" placeholder="메시지, 작품 ID, 경로" />
+</label>
+        <label>영역 <CompareSelect v-model="filters.kind"><option value="">전체</option><option v-for="a in AREAS" :key="a">{{ a }}</option></CompareSelect></label>
+        <label>결과 <CompareSelect v-model="filters.status"><option value="">전체</option><option>오류</option><option>경고</option><option>정보</option><option>완료</option><option>건너뜀</option><option>진행 중</option></CompareSelect></label>
+        <label>날짜 (UTC) <UInput v-model="filters.date" type="date" />
+</label>
         <UButton type="submit" variant="outline" color="neutral" :disabled="busy">검색</UButton>
+        <USwitch v-model="auto" label="자동 새로고침(5초)" />
+        <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-trash-2" @click="clearOld">오래된 로그 지우기</UButton>
       </form>
       <p v-if="!entries.length && !busy && !error">표시할 로그가 없습니다.</p>
       <ul v-else-if="entries.length" class="log-list">
@@ -96,6 +121,7 @@ onMounted(() => { if (props.logs) loadLogs() })
               <time class="log-time">{{ entry.time }} UTC</time>
               <span class="log-kind">{{ entry.kind }}</span>
               <span class="log-status" :data-status="entry.status">{{ entry.status }}</span>
+              <UBadge v-if="(entry.count || 1) > 1" size="sm" variant="soft" color="neutral" :title="`마지막 ${entry.last_time} UTC`">×{{ entry.count }}</UBadge>
               <span class="log-message">
                 <strong v-if="logSubject(entry)" class="log-subject">{{ logSubject(entry) }}</strong>
                 <span v-if="!logSubject(entry) || entry.status !== '완료'" :class="{ 'log-reason': logSubject(entry) }">{{ entry.message }}</span>
@@ -123,6 +149,7 @@ onMounted(() => { if (props.logs) loadLogs() })
         <span>{{ page + 1 }}페이지</span>
         <UButton variant="outline" color="neutral" type="button" :disabled="busy || entries.length < 50" @click="loadLogs(page + 1)">다음</UButton>
       </div>
+      </template>
     </template>
     <template v-else>
       <h3>ID 구간별 정리</h3>
@@ -131,7 +158,8 @@ onMounted(() => { if (props.logs) loadLogs() })
       <div v-if="preview">
         <p>이동 {{ preview.eligible }}개 · 건너뜀 {{ preview.skipped }}개</p>
         <div class="actions">
-          <label>파일명 또는 작품 ID <UInput v-model="previewQuery" type="search" @input="previewPage = 0" /></label>
+          <label>파일명 또는 작품 ID <UInput v-model="previewQuery" type="search" @input="previewPage = 0" />
+</label>
           <label>상태 <CompareSelect v-model="previewFilter" @change="previewPage = 0">
             <option value="all">전체</option><option value="eligible">이동 대상</option><option value="skipped">건너뜀</option>
           </CompareSelect></label>

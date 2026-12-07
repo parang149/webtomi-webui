@@ -1,0 +1,84 @@
+// FC2 라이브러리 작품 묶음(파일 + 작품 정보 → 품번별 작품) 공용: 라이브러리 목록·작품 상세창·배우 DB 탭(docs/fc2-detail-split-plan.md)
+import { ref, watch } from 'vue'
+import type { Fc2Info } from './code'
+import { ppThumb } from './code'
+import type { Favorite } from './FacetBar.vue'
+
+export type File = { id: number; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
+export type Meta = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null; mosaic?: string | null; makerCodes?: { code: string; site?: string | null }[]; edited?: string[]; filled?: boolean }
+export type Info = { meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
+export type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; thumb: string; text: string }
+export type Watch = Record<string, { count: number; last: number }>
+export type LibData = { files: File[]; info: Record<string, Info>; watch: Watch; favorites: Favorite[]; inLibrary: string[]; groups: Group[] }
+
+export const fname = (p: string) => p.split('/').pop() || p
+
+export function buildGroups(files: File[], info: Record<string, Info>): Group[] {
+  const map = new Map<string, Group>()
+  for (const f of files) {
+    const key = f.key ?? f.code ?? `${f.root}/${f.path}`
+    let g = map.get(key)
+    if (!g) {
+      const i = f.code ? info[f.key ?? f.code] : undefined
+      const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
+      const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
+      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || fname(f.path), thumb: ppThumb(fc2?.thumb) || i?.thumb || (meta?.edited?.includes('thumb') && meta.thumb ? meta.thumb : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
+      g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
+      map.set(key, g)
+    }
+    g.files.push(f); g.size += f.size; g.mtime = Math.max(g.mtime, f.mtime)
+    g.text += '\n' + f.path.toLowerCase()
+  }
+  return [...map.values()].sort((a, b) => b.mtime - a.mtime)
+}
+
+/** /api/fc2/library(?db=1) 한 번 받아 작품 묶음까지 */
+export async function fetchLib(db: boolean): Promise<LibData | null> {
+  const d = await fetch('/api/fc2/library' + (db ? '?db=1' : '')).then(r => r.ok ? r.json() : null).catch(() => null)
+  if (!d) return null
+  return { files: d.files || [], info: d.info || {}, watch: d.watch || {}, favorites: d.favorites || [], inLibrary: d.inLibrary || [], groups: buildGroups(d.files || [], d.info || {}) }
+}
+
+// 제목 앞 품번(필터·정렬 칸 스위치, 기본 끔): 끄면 제목 맨 앞의 그 작품 품번만 떼서 보여 줌(괄호째, 중간·뒤 품번은 그대로). 저장된 제목은 그대로
+export const titleCode = ref(localStorage.getItem('fc2-title-code') === '1')
+watch(titleCode, v => localStorage.setItem('fc2-title-code', v ? '1' : '0'))
+export function stripCode(t: string, code: string | null): string {
+  if (!code) return t
+  // FC2 품번은 숫자만 저장됨 → FC2PPV·FC2를 붙인 모양도 같은 품번으로
+  if (/^\d{6,10}$/.test(code)) { for (const c of [`FC2PPV${code}`, `FC2${code}`]) { const r = stripCode(t, c); if (r !== t) return r } }
+  const want = code.replace(/[^0-9a-z]/gi, '').toUpperCase()
+  const open = /^\s*([[【(]\s*)?/.exec(t)!
+  let i = open[0].length, got = ''
+  for (; i < t.length && got.length < want.length; i++) {
+    const c = t[i]!
+    if (/[0-9a-z]/i.test(c)) got += c.toUpperCase(); else if (!/[\s_\-.]/.test(c)) return t
+  }
+  if (got !== want || /[0-9a-z]/i.test(t[i] || '')) return t
+  if (open[1]) { const close = /^\s*[\]】)]/.exec(t.slice(i)); if (!close) return t; i += close[0].length }
+  return t.slice(i).replace(/^[\s:：\-–]+/, '') || t
+}
+export const shownTitle = (g?: Group) => g ? (titleCode.value ? g.title : stripCode(g.title, g.code)) : ''
+
+// HTTP(LAN)에선 clipboard API가 없어 임시 입력칸으로 복사. 메뉴가 닫히며 포커스를 가져가므로 한 틱 뒤에, 열린 창(dialog) 안에 붙여서
+export function copyText(text: string, what: string, toast: { add: (t: any) => void }) {
+  setTimeout(async () => {
+    let ok = false
+    try { await navigator.clipboard.writeText(text); ok = true } catch {
+      const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;opacity:0;top:0;left:0'
+      ;(document.querySelector('[role=dialog]') || document.body).append(t); t.focus(); t.select(); t.setSelectionRange(0, text.length)
+      try { ok = document.execCommand('copy') } catch { ok = false }
+      t.remove()
+    }
+    toast.add(ok ? { title: `${what} 복사함`, description: text, duration: 1500 } : { title: '복사하지 못했습니다', description: text, color: 'error' })
+  }, 50)
+}
+
+/** 작품 정보 재수집(⋮ 메뉴·상세창 공용). 성공하면 true */
+export async function refetchOne(g: Group, toast: { add: (t: any) => void }): Promise<boolean> {
+  toast.add({ title: `${g.code} 작품 정보를 다시 가져오는 중…`, duration: 1500 })
+  const r = await fetch(`/api/meta/refetch/${encodeURIComponent(g.key)}`, { method: 'POST' }).catch(() => null)
+  const d = await r?.json().catch(() => ({})) ?? {}
+  if (!r?.ok) { toast.add({ title: d.error === 'MetaTube를 먼저 켜세요.' ? '설정 › FC2 폴더 › 작품 정보(MetaTube)에서 설치하고 켜 주세요.' : d.error || '다시 가져오지 못했습니다', color: 'error' }); return false }
+  toast.add({ title: d.missing ? `${g.code} 정보를 찾지 못했습니다${d.kept ? ' (기존 정보 그대로)' : ''}` : `${g.code} 작품 정보 갱신`, color: d.missing ? 'warning' : 'success', duration: 2000 })
+  return true
+}
