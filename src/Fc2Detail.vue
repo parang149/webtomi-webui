@@ -164,10 +164,10 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
 
 <template>
   <div class="contents">
-    <UModal :open="!!g" :title="shownTitle(g)" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10' }" @update:open="v => { if (!v) emit('close') }">
+    <UModal :open="!!g" :title="shownTitle(g)" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }" @update:open="v => { if (!v) emit('close') }">
+      <template v-if="g && nav" #footer><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="nav.index <= 0 || !!dBusy" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="nav.index >= nav.total - 1 || !!dBusy" @click="go(1)" /></template>
       <template #body>
         <div v-if="g" ref="dBody" class="fc2-g" @touchstart.passive="tStart" @touchend="tEnd">
-          <div v-if="nav" class="g-nav"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="nav.index <= 0 || !!dBusy" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="nav.index >= nav.total - 1 || !!dBusy" @click="go(1)" /></div>
           <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="onThumb" />
           <div class="play-row">
             <UButton v-if="g.files.length === 1" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>

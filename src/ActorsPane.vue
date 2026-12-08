@@ -133,6 +133,7 @@ function openName(n: string) { const a = actors.value.find(x => x.name === n); i
 const pageCount = computed(() => Math.max(1, Math.ceil(list.value.length / pageSize.value)))
 const pageItems = computed(() => list.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 watch([pageCount, loading], ([n]) => { if (!loading.value && page.value > n) page.value = n })
+const actorNav = computed(() => { const i = list.value.findIndex(x => x.id === openId.value); return i >= 0 ? { index: i, total: list.value.length } : null })
 function closeDetail() { const i = list.value.findIndex(x => x.id === openId.value); if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1; openId.value = null; editNew.value = false }
 const detailWorks = computed(() => { const a = actors.value.find(x => x.id === openId.value); return a ? works.value.filter(w => w.names.includes(a.name)).map(w => ({ key: w.key, code: w.key, title: w.title, thumb: w.thumb, db: w.db })) : [] })
 const pick = (id: number) => { picked.value = picked.value.includes(id) ? picked.value.filter(x => x !== id) : [...picked.value, id] }
@@ -222,7 +223,7 @@ async function create() {
         </div>
       </template>
     </UModal>
-    <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" @close="closeDetail" @open="openWork" />
+    <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" :nav="work ? null : actorNav" @close="closeDetail" @open="openWork" @step="d => { const n = list[(actorNav?.index ?? -1) + d]; if (n) { editNew = false; openId = n.id } }" />
     <Fc2Detail :group="work" :views="(workDb ? libs.d : libs.l)?.watch || {}" :items="Object.values((workDb ? libs.d : libs.l)?.info || {}).map(x => x.item).filter(Boolean)" @close="work = undefined" @actor="id => { work = undefined; openId = id }" @changed="workChanged" @watched="(k, w) => { const x = workDb ? libs.d : libs.l; if (x) x.watch = { ...x.watch, [k]: w } }" />
   </section>
 </template>

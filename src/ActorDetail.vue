@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // 배우 상세(배우 DB): 대표 이름·예명·출처·프로필(MetaTube)·확인 필요 처리 + 라이브러리 안 그 배우 작품
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { keyStep, swipeBlocked, swipeStep } from './swipe-nav'
 import StarRating from './StarRating.vue'
 import { ppThumb, SRC_COLOR } from './code'
 import { actorApi, actorById, actorKey, actorOf, actors, loadActors, putActor, type Actor } from './actors'
 
 const mq = window.matchMedia('(max-width: 639px)'); const mobile = ref(mq.matches); const onMq = () => { mobile.value = mq.matches }; mq.addEventListener('change', onMq); onUnmounted(() => mq.removeEventListener('change', onMq))
-const props = defineProps<{ id: number | null; filterable?: boolean; startEdit?: boolean; works?: { key: string; code?: string | null; title: string; thumb?: string | null; db?: boolean }[] }>()
-const emit = defineEmits<{ close: []; filter: [name: string]; open: [key: string, db?: boolean] }>()
+const props = defineProps<{ id: number | null; filterable?: boolean; startEdit?: boolean; works?: { key: string; code?: string | null; title: string; thumb?: string | null; db?: boolean }[]; nav?: { index: number; total: number } | null }>()
+const emit = defineEmits<{ close: []; filter: [name: string]; open: [key: string, db?: boolean]; step: [d: number] }>()
 const toast = useToast()
 const a = computed<Actor | undefined>(() => props.id == null ? undefined : actorById.value.get(props.id))
 const alias = ref('')
@@ -172,12 +173,28 @@ async function fromFc2db() {
   toast.add({ title: 'FC2DB 정보를 넣었습니다.', description: [r.data.photo ? '' : r.data.thumb ? '사진이 없어 최근 작품 썸네일로 넣음' : '사진 없음', sk.length ? `다른 배우 이름이라 건너뜀: ${sk.join(', ')}` : ''].filter(Boolean).join(' · ') || undefined, color: 'success' })
 }
 async function saveGroup() { if ((await patch({ members: members.value.length ? members.value : null, ignored: false })).ok) grouping.value = false }
+
+// 넘기기(설정 › DB 배우 목록 차례, docs/actor-detail-nav-plan.md): ←→·좌우 스와이프·아래 ‹ ›. 편집·작은 창·가져오기 중엔 안 넘김
+const navOff = () => !props.nav || !a.value || editing.value || big.value || splitOpen.value || pickOpen.value || !!busy.value
+const dBody = ref<HTMLElement>()
+function go(d: number) {
+  if (navOff() || !props.nav) return
+  const i = props.nav.index + d; if (i < 0 || i >= props.nav.total) return
+  emit('step', d)
+  const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (box) box.scrollTop = 0
+}
+function onKey(e: KeyboardEvent) { if (navOff()) return; const d = keyStep(e); if (d) { e.preventDefault(); go(d) } }
+let touch: { x: number; y: number } | null = null
+function tStart(e: TouchEvent) { touch = !navOff() && e.touches.length === 1 && !swipeBlocked(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }
+function tEnd(e: TouchEvent) { if (!touch) return; const t = e.changedTouches[0]; const d = swipeStep(t.clientX - touch.x, t.clientY - touch.y); touch = null; if (d) go(d) }
+onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <UModal :open="!!a" :title="a?.name || ''" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10' }" @update:open="v => { if (!v) emit('close') }">
+  <UModal :open="!!a" :title="a?.name || ''" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }" @update:open="v => { if (!v) emit('close') }">
+    <template v-if="a && nav" #footer><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 배우" :disabled="nav.index <= 0" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 배우" :disabled="nav.index >= nav.total - 1" @click="go(1)" /></template>
     <template #body>
-      <div v-if="a" class="actor">
+      <div v-if="a" ref="dBody" class="actor" @touchstart.passive="tStart" @touchend="tEnd">
         <div class="head">
           <div class="pcol">
             <img v-if="a.photo" class="photo zoom" title="크게 보기" @click="big = true" :src="`/api/actors/${a.id}/photo?v=${a.photo}`" alt="" />
