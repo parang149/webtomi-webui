@@ -3,30 +3,37 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { keyStep } from './swipe-nav'
 import { useSwipeFollow } from './swipe-follow'
+import { useBackGuard } from './back-guard'
+import BackConfirm from './BackConfirm.vue'
+import DeleteConfirm from './DeleteConfirm.vue'
 import StarRating from './StarRating.vue'
 import { ppThumb, SRC_COLOR } from './code'
-import { actorApi, actorById, actorKey, actorOf, actors, loadActors, putActor, type Actor } from './actors'
+import { actorApi, actorById, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, savePresets, tagPresets, type Actor } from './actors'
+import SuggestInput from './SuggestInput.vue'
 
 const mq = window.matchMedia('(max-width: 639px)'); const mobile = ref(mq.matches); const onMq = () => { mobile.value = mq.matches }; mq.addEventListener('change', onMq); onUnmounted(() => mq.removeEventListener('change', onMq))
 const props = defineProps<{ id: number | null; filterable?: boolean; startEdit?: boolean; works?: { key: string; code?: string | null; title: string; thumb?: string | null; db?: boolean }[]; nav?: { index: number; total: number } | null }>()
-const emit = defineEmits<{ close: []; filter: [name: string]; open: [key: string, db?: boolean]; step: [d: number] }>()
+const emit = defineEmits<{ close: []; filter: [name: string]; open: [key: string, db?: boolean]; step: [d: number]; tag: [t: string] }>()
 const toast = useToast()
 const a = computed<Actor | undefined>(() => props.id == null ? undefined : actorById.value.get(props.id))
+const { backAsk, backLeave, backStay } = useBackGuard(() => !!a.value, () => emit('close'))
 const alias = ref('')
 const note = ref('')
 const busy = ref('')
 const editing = ref(false)
 const big = ref(false)
+const tagOpen = ref(false)
+const tagText = ref('')
 const menu = computed(() => [[
   ...(a.value?.links.some(l => l.source === 'fc2db') ? [{ label: 'FC2DB에서 사진·예명 가져오기', icon: 'i-lucide-download', onSelect: () => fromFc2db() }] : []),
   { label: 'MetaTube에서 정보 가져오기', icon: 'i-lucide-download', onSelect: () => search() },
-], [{ label: '이름 나누기', icon: 'i-lucide-split', onSelect: () => openSplit() }, { label: editing.value ? '편집 끝' : '편집', icon: 'i-lucide-pencil', onSelect: () => { editing.value = !editing.value } }]])
+], [{ label: '이름 나누기', icon: 'i-lucide-split', onSelect: () => openSplit() }, { label: editing.value ? '편집 끝' : '편집', icon: 'i-lucide-pencil', onSelect: () => { editing.value = !editing.value } }], [{ label: '배우 삭제', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { delOpen.value = true } }]])
 const results = ref<any[] | null>(null)
 const showOthers = ref(false)
 const chosen = ref<any>(null)
 const members = ref<number[]>([])
 const grouping = ref(false)
-watch(() => props.id, () => { editing.value = !!props.startEdit; big.value = false; alias.value = ''; results.value = null; chosen.value = null; grouping.value = false; note.value = a.value?.note || ''; members.value = a.value?.members || [] }, { immediate: true })
+watch(() => props.id, () => { tagOpen.value = false; tagText.value = ''; editing.value = !!props.startEdit; big.value = false; alias.value = ''; results.value = null; chosen.value = null; grouping.value = false; note.value = a.value?.note || ''; members.value = a.value?.members || [] }, { immediate: true })
 
 const INFO: [string, string][] = [['birthday', '생일'], ['debut_date', '데뷔'], ['height', '키'], ['measurements', '사이즈'], ['cup_size', '컵'], ['blood_type', '혈액형'], ['nationality', '국적'], ['hobby', '취미'], ['skill', '특기'], ['summary', '소개'], ['provider', '정보 출처']]
 const info = computed(() => INFO.map(([k, l]) => [l, a.value?.info?.[k]] as const).filter(([, v]) => v !== undefined && v !== '').map(([l, v]) => [l, l === '키' ? `${v}cm` : l === '정보 출처' ? `${v} (MetaTube)` : String(v)]))
@@ -34,6 +41,17 @@ const linkOf = (l: { source: string; id: string }) => l.source === 'fc2db' ? `ht
 const missing = computed<{ code: string; title: string; thumb?: string | null }[]>(() => { const have = new Set((props.works || []).map(w => w.code).filter(Boolean)); return (a.value?.info?.fc2dbWorks || []).filter((w: any) => !have.has(w.code)) })
 const options = computed(() => actors.value.filter(x => x.id !== props.id && !x.members?.length).map(x => ({ label: x.name, value: x.id })))
 
+// 배우 삭제(docs/db-delete-cleanup-plan.md 2): 경고창 뒤. 이름이 작품에 남아 있으면 다시 생김
+const delOpen = ref(false)
+const delWorks = computed(() => (a.value?.works?.lib || 0) + (a.value?.works?.db || 0))
+async function delActor() {
+  const x = a.value; if (!x) return
+  const r = await run('del', `/api/actors/${x.id}/delete`, 'POST')
+  if (!r.ok) return
+  delOpen.value = false
+  const i = actors.value.findIndex(y => y.id === x.id); if (i >= 0) actors.value.splice(i, 1)
+  toast.add({ title: `${x.name} 배우를 삭제했습니다.` }); emit('close')
+}
 async function run(tag: string, path: string, method: string, body?: unknown) {
   busy.value = tag
   const r = await actorApi(path, method, body)
@@ -41,6 +59,15 @@ async function run(tag: string, path: string, method: string, body?: unknown) {
   if (!r.ok) toast.add({ title: r.error || '실패', color: 'error' })
   return r
 }
+// 태그(docs/actor-tags-plan.md 2): 평소에도 '+ 태그'로 넣기·빼기, 자동완성 = 모든 배우 태그 + 자주 쓰는 태그, ☆/★ 자주 쓰는 태그 등록
+const tagSuggest = computed(() => { const have = new Set((a.value?.tags || []).map(t => t.toLowerCase())); const seen = new Set<string>(); return [...actorTagCounts.value, ...tagPresets.value.map(name => ({ name, n: 0 }))].filter(t => { const k = t.name.toLowerCase(); if (have.has(k) || seen.has(k)) return false; seen.add(k); return true }) })
+const hasTag = (t: string) => (a.value?.tags || []).some(x => x.toLowerCase() === t.toLowerCase())
+const isPreset = (t: string) => tagPresets.value.some(x => x.toLowerCase() === t.toLowerCase())
+async function setTags(tags: string[]) { await patch({ tags }) }
+async function addTags() { const add = tagText.value.split(/[,，]/).map(t => t.trim()).filter(t => t && !hasTag(t)); tagText.value = ''; if (add.length) await setTags([...(a.value?.tags || []), ...add]) }
+const tagEnter = (e: KeyboardEvent) => setTimeout(() => { if (!e.defaultPrevented) void addTags() })
+const toggleTag = (t: string) => setTags(hasTag(t) ? (a.value?.tags || []).filter(x => x.toLowerCase() !== t.toLowerCase()) : [...(a.value?.tags || []), t])
+async function togglePreset(t: string) { const r = await savePresets(isPreset(t) ? tagPresets.value.filter(x => x.toLowerCase() !== t.toLowerCase()) : [...tagPresets.value, t]); if (!r.ok) toast.add({ title: r.error || '저장하지 못했습니다', color: 'error' }) }
 async function patch(body: Record<string, unknown>) { const r = await run('patch', `/api/actors/${props.id}`, 'PATCH', body); if (r.ok) putActor(r.data); return r }
 async function merge(other: number) {
   const r = await run('merge', '/api/actors/merge', 'POST', { into: props.id, from: [other] })
@@ -117,6 +144,7 @@ async function upload(e: Event) {
   if (!r?.ok) { toast.add({ title: d?.message || '올리지 못했습니다', color: 'error' }); return }
   putActor(d.actor); toast.add({ title: '사진을 올렸습니다(잠금)' })
 }
+async function noPhoto() { const r = await run('pick', `/api/actors/${props.id}/photo/none`, 'POST'); if (r.ok) { putActor(r.data.actor); pickOpen.value = false; toast.add({ title: '사진 없음으로 두었습니다.' }) } }
 async function unlockPhoto() { const r = await run('pick', `/api/actors/${props.id}/photo/unlock`, 'POST'); if (r.ok) { putActor(r.data.actor); toast.add({ title: '사진 잠금을 풀었습니다. 다음 가져오기 때 바뀔 수 있습니다.' }) } }
 // 이름 나누기: 붙은 이름을 각각의 배우로(보관함 출연자 칸 바꾸고 잠금)
 const splitOpen = ref(false)
@@ -197,10 +225,11 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
         <div class="head">
           <div class="pcol">
             <img v-if="a.photo" class="photo zoom" title="크게 보기" @click="big = true" :src="`/api/actors/${a.id}/photo?v=${a.photo}`" alt="" />
-            <small v-if="a.info?.photoLocked" class="text-muted">🔒 직접 고른 사진</small>
+            <small v-if="a.info?.photoLocked" class="text-muted">{{ a.info?.photoNone ? '🔒 사진 없음으로 둠' : '🔒 직접 고른 사진' }}</small>
             <template v-if="editing">
               <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-images" :loading="busy === 'pick'" @click="openPick">사진 고르기</UButton>
               <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-upload" @click="fileIn?.click()">사진 올리기</UButton>
+              <UButton v-if="!a.info?.photoNone" size="xs" variant="soft" color="neutral" icon="i-lucide-image-off" :loading="busy === 'pick'" @click="noPhoto">사진 없음</UButton>
               <UButton v-if="a.info?.photoLocked" size="xs" variant="ghost" color="neutral" icon="i-lucide-lock-open" @click="unlockPhoto">잠금 풀기</UButton>
               <input ref="fileIn" type="file" accept="image/*" hidden @change="upload" />
             </template>
@@ -255,6 +284,24 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
               </dd>
             </template>
           </template>
+          <dt>태그</dt>
+          <dd class="tagbox">
+            <div class="flex flex-wrap gap-1 items-center">
+              <span v-for="t in a.tags || []" :key="t" class="tagchip">
+                <button type="button" :title="`${t} 태그로 배우 목록 거르기`" @click="emit('tag', t)">{{ t }}</button>
+                <button v-if="tagOpen" type="button" class="nb" :title="isPreset(t) ? '자주 쓰는 태그에서 빼기' : '자주 쓰는 태그로 등록'" @click="togglePreset(t)">{{ isPreset(t) ? '★' : '☆' }}</button>
+                <button type="button" class="nb" title="태그 빼기" @click="toggleTag(t)">×</button>
+              </span>
+              <UButton size="xs" variant="soft" color="neutral" :icon="tagOpen ? 'i-lucide-x' : 'i-lucide-plus'" :loading="busy === 'patch'" @click="tagOpen = !tagOpen">{{ tagOpen ? '닫기' : '태그' }}</UButton>
+            </div>
+            <template v-if="tagOpen">
+              <div class="flex gap-2 mt-2"><SuggestInput v-model="tagText" :items="tagSuggest" multi size="sm" placeholder="태그(쉼표로 여러 개)" class="flex-1" @keydown.enter="tagEnter" /><UButton size="sm" @click="addTags">추가</UButton></div>
+              <div v-if="tagPresets.length" class="flex flex-wrap gap-1 mt-2 items-center"><span class="text-xs text-muted">자주 쓰는 태그</span>
+                <UButton v-for="t in tagPresets" :key="t" size="xs" :variant="hasTag(t) ? 'solid' : 'outline'" :color="hasTag(t) ? 'primary' : 'neutral'" @click="toggleTag(t)">{{ t }}</UButton>
+              </div>
+              <p v-else class="text-xs text-muted mt-2">태그 옆 ☆를 누르면 자주 쓰는 태그로 등록돼 여기서 바로 넣을 수 있습니다.</p>
+            </template>
+          </dd>
           <template v-if="editing"><dt>예명 추가</dt>
           <dd class="flex gap-2"><UInput v-model="alias" size="sm" placeholder="다른 이름" class="flex-1" @keydown.enter="addAlias" /><UButton size="sm" @click="addAlias">추가</UButton></dd></template>
           <template v-for="r in info" :key="r[0]"><dt>{{ r[0] }}</dt><dd class="pre">{{ r[1] }}</dd></template>
@@ -294,8 +341,9 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
   </UModal>
   <UModal :open="pickOpen" title="사진 고르기" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl' }" @update:open="v => { if (!v) pickOpen = false }">
     <template #body>
-      <p v-if="!cands.length" class="text-sm text-muted">후보 사진이 없습니다. FC2DB·MetaTube에서 가져오기를 한 번 더 하면 후보가 생깁니다.</p>
+      <p v-if="!cands.length" class="text-sm text-muted mb-2">후보 사진이 없습니다. FC2DB·MetaTube에서 가져오기를 한 번 더 하면 후보가 생깁니다.</p>
       <div class="cands">
+        <button type="button" class="cand nophoto" :disabled="busy === 'pick'" @click="noPhoto"><span><UIcon name="i-lucide-image-off" class="size-8" /></span><small class="text-muted">사진 안 씀</small></button>
         <button v-for="c in cands" :key="(c.url || '') + (c.key || '')" type="button" class="cand" :disabled="busy === 'pick'" @click="pick(c)">
           <img :src="candImg(c)" alt="" loading="lazy" referrerpolicy="no-referrer" @error="(e: Event) => ((e.target as HTMLElement).closest('.cand') as HTMLElement).style.display = 'none'" />
           <small class="text-muted">{{ c.src }}</small>
@@ -306,12 +354,14 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
   <UModal :open="big && !!a?.photo" :title="a?.name || ''" :ui="{ content: 'sm:max-w-3xl' }" @update:open="v => { if (!v) big = false }">
     <template #body><img v-if="a?.photo" class="bigphoto" :src="`/api/actors/${a.id}/photo?v=${a.photo}`" alt="" @click="big = false" /></template>
   </UModal>
+  <DeleteConfirm :open="delOpen" title="배우를 삭제할까요?" :text="`${a?.name || ''} 배우의 예명·별점·태그·메모·사진을 지웁니다.`" :note="delWorks ? `작품 ${delWorks}개에 이 이름이 있어 다음에 정보 없는 배우로 다시 생깁니다. 다시 안 생기게 하려면 숨김을 쓰세요.` : undefined" :busy="busy === 'del'" @cancel="delOpen = false" @ok="delActor" />
+  <BackConfirm :open="backAsk" @stay="backStay" @leave="backLeave" />
 </template>
 
 <style scoped>
 .ndot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px}.nb{padding:0 4px;opacity:.7;cursor:pointer}.nb:hover{opacity:1}
 .favon :deep(svg){fill:currentColor}
-.pcol{display:grid;gap:6px;justify-items:start}.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.cand{display:grid;gap:4px;text-align:left;cursor:pointer}.cand img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:6px;background:var(--ui-bg-accented)}.cand:hover img{outline:2px solid var(--ui-primary)}
+.pcol{display:grid;gap:6px;justify-items:start}.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.cand{display:grid;gap:4px;text-align:left;cursor:pointer}.cand img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:6px;background:var(--ui-bg-accented)}.cand:hover img{outline:2px solid var(--ui-primary)}.nophoto span{display:grid;place-items:center;aspect-ratio:3/4;border-radius:6px;background:var(--ui-bg-accented);color:var(--ui-text-muted)}.nophoto:hover span{outline:2px solid var(--ui-primary)}
 .dbb{font-size:.7rem;font-weight:700;padding:0 4px;margin-right:4px;border-radius:4px;background:var(--ui-bg-accented)}
 .zoom{cursor:zoom-in}.bigphoto{display:block;max-width:100%;max-height:80vh;margin:auto;border-radius:8px;cursor:zoom-out}
 .actor{display:grid;gap:14px}.head{display:flex;gap:14px;align-items:flex-start}.photo{width:120px;border-radius:8px;object-fit:cover}
@@ -321,4 +371,5 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:.9rem}dt{c
 .warnbox{padding:8px 10px;border-radius:8px;background:color-mix(in oklab,var(--ui-warning) 15%,transparent);font-size:.9rem}
 .results{display:grid;gap:6px;max-height:300px;overflow:auto}.result{display:flex;gap:10px;align-items:center;text-align:left;padding:6px;border-radius:8px;background:var(--ui-bg-elevated);cursor:pointer}.result img{width:48px;height:64px;object-fit:cover;border-radius:4px}
 .works{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}.work{display:grid;gap:4px;text-align:left;cursor:pointer}.work img,.nothumb{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:var(--ui-bg-elevated)}.work.missing img,.work.missing .nothumb{outline:2px solid var(--ui-error);outline-offset:-2px}.work .t{font-size:.8rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tagchip{display:inline-flex;align-items:center;gap:2px;border-radius:6px;padding:1px 4px 1px 8px;background:color-mix(in oklab,var(--ui-primary) 15%,transparent);color:var(--ui-primary);font-size:.85rem}.tagchip>button:first-child:hover{text-decoration:underline}
 </style>

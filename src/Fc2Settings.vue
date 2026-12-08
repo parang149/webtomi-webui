@@ -2,7 +2,7 @@
 // 설정 › FC2: DB 요약 · 재생 캐시 · 영상 폴더(+MetaTube)
 import { computed, onMounted, ref } from 'vue'
 import Fc2Folders from './Fc2Folders.vue'
-import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
+
 type Storage = { cache: { files: number; used: number; gb: number; hours: number }; covers: { files: number; size: number } }
 const lib = ref<any>(), store = ref<Storage>(), error = ref(''), busy = ref(''), msg = ref('')
 const gb = ref(15), hours = ref(1)
@@ -52,7 +52,6 @@ onMounted(load)
 </script>
 <template>
   <section class="fc2-settings">
-    <USwitch :model-value="fc2DbMode" label="DB 모드" description="켜면 'FC2 DB모드' 탭이 생깁니다. 거기서 라이브러리에 안 보이는 폴더를 스캔해 DB를 미리 만들고 확인합니다." @update:model-value="v => setFc2DbMode(!!v)" />
     <h3>DB 요약 <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="load">새로고침</UButton></h3>
     <p v-if="error" role="alert">{{ error }}</p>
     <dl class="fc2-stats"><template v-for="[k, v] in stats" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></template></dl>

@@ -9,12 +9,12 @@ const { buildSuggest } = module.exports
 
 test('자동완성 목록: 합치고 많이 쓰인 순', () => {
   const s = buildSuggest([
-    { tags: ['a'], fc2: { tags: ['無修正', '素人'], seller: { name: 'S' }, actors: [{ name: 'X' }] } },
-    { tags: ['A '], fc2: { tags: ['無修正'] }, meta: { genres: ['巨乳'], maker: 'S', actors: ['X', 'Y'], label: 'L' } },
-    { fc2: { hold: true, tags: ['무시'] } },
+    { tags: ['a', '無修正', '素人'], fc2: { seller: { name: 'S' }, actors: [{ name: 'X' }] } },
+    { tags: ['A ', '無修正', '巨乳'], fc2: {}, meta: { maker: 'S', actors: ['X', 'Y'], label: 'L' } },
+    { fc2: { hold: true } },
   ])
-  assert.deepEqual(s.tags, [{ name: 'a', n: 2 }])
-  assert.deepEqual(s.fTags.map(x => [x.name, x.n]), [['無修正', 2], ['巨乳', 1], ['素人', 1]])
+  assert.deepEqual(s.tags, s.fTags, '태그 칸 하나: 사용자 태그와 출처 태그를 같은 목록으로')
+  assert.deepEqual(s.fTags.map(x => [x.name, x.n]), [['無修正', 2], ['a', 2], ['巨乳', 1], ['素人', 1]])
   assert.deepEqual(s.sellers, [{ name: 'S', n: 2 }])
   assert.deepEqual(s.actors.map(x => x.name), ['X', 'Y'])
   assert.deepEqual(s.labels, [{ name: 'L', n: 1 }])

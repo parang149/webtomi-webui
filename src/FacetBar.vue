@@ -15,11 +15,12 @@ import { repNames } from './actors'
 type Fc2Like = { hold?: boolean; tags?: string[]; seller?: { name: string } | null; sellerAlt?: { name: string }[]; actors?: { name: string }[] } | null | undefined
 type MetaLike = { missing?: boolean; genres?: string[]; actors?: string[]; label?: string | null } | null | undefined
 /** fc2·작품 정보(meta) → 필터 칸. 레이블: FC2 품번이면 'FC2', 아니면 meta.label(docs/av-meta-plan.md) */
-export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false): FacetEntry {
+export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false, tags?: string[] | null): FacetEntry {
   const f = fc2 && !fc2.hold ? fc2 : null
   const m = meta && !meta.missing ? meta : null
   return {
-    tags: [...new Set([...(f?.tags || []), ...(m?.genres || [])])],
+    // 태그 칸 하나(docs/tags-unify-plan.md): 항목 tags, supjav 표시는 뺌
+    tags: [...new Set((tags || []))],
     sellers: [...new Set([f?.seller?.name, ...(f?.sellerAlt || []).map(a => a.name)].filter((x): x is string => !!x))],
     actors: repNames([...(f?.actors || []).map(a => a.name), ...(m?.actors || [])]),
     label: isFc2 ? 'FC2' : m?.label || null,

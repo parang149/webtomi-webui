@@ -5,7 +5,7 @@ export type VaultItem = {
   createdAt: number; updatedAt: number; completedAt: number | null; deletedAt: number | null
   supjav?: { id?: string; thumb?: string | null; date?: string | null; seq?: number }
   lastViewedAt?: number | null; urls?: string[]; code?: string | null; codeKey?: string | null; codeManual?: string | null
-  recordOnly?: boolean; rating?: number | null; files?: { count: number; size: number; paths?: string[] } | null; fc2?: import('./code').Fc2Info | null; nyaa?: Record<string, NyaaStat | undefined> | null
+  recordOnly?: boolean; titleFrom?: string; urlTitles?: Record<string, string>; rating?: number | null; files?: { count: number; size: number; paths?: string[] } | null; fc2?: import('./code').Fc2Info | null; nyaa?: Record<string, NyaaStat | undefined> | null
 }
 export type NyaaStat = { count?: number; first?: string; last?: string; savepath?: string; slot?: string; torrents?: string[] }
 export type VaultStatus = { token: string | null; count: number; clients: { id: string; name: string; last_seen: number }[] }

@@ -2,7 +2,7 @@
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText, ppThumb } from './code'
+import { codeFields, titleOf, urlTitleOf, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText, ppThumb } from './code'
 import ItemEditor from './ItemEditor.vue'
 import { buildSuggest } from './suggest'
 import StarRating from './StarRating.vue'
@@ -32,7 +32,7 @@ watch(gridView, v => localStorage.setItem('taps-layout', v ? 'grid' : 'list'))
 watch(sort, v => localStorage.setItem('taps-sort', v))
 
 const domain = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
-const isSupjav = (i: VaultItem) => i.tags?.includes('supjav') || i.url.startsWith('https://supjav.com/')
+const isSupjav = (i: VaultItem) => i.url.startsWith('https://supjav.com/') || !!(i as any).supjav?.id
 // nyaa로 받은 품번은 기록 전용이어도 표시(완료), 열람·검색만 한 기록 전용은 숨김
 // 받음 = nyaa 다운로드 기록 또는 서버에 파일 있음(FC2 스캔)
 const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count || !!i.files?.count
@@ -65,14 +65,13 @@ const preTab = computed(() => {
   const q = search.value.trim().toLocaleLowerCase()
   return items.value.filter(listable)
     .filter(i => view.value === 'trash' ? i.deletedAt !== null : i.deletedAt === null && (view.value === 'all' || (view.value === 'active' ? i.status !== 'done' : i.status === view.value)))
-    .filter(i => !q || `${i.title}
+    .filter(i => !q || `${titleOf(i)} ${Object.values(i.urlTitles || {}).join(' ')}
 ${i.url}
 ${i.note}
 ${i.code || ''}
 ${i.fc2?.seller?.name || ''}
 ${(i.fc2?.actors || []).map(x => x.name).join(' ')}
-${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}
-${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q))
+${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}`.toLocaleLowerCase().includes(q))
 })
 const inTab = computed(() => preTab.value.filter(i => inSource(i, source.value)))
 const gotOk = (i: VaultItem) => { const g = gotShown.value ? gotSel.value : 'all'; return g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true }
@@ -80,7 +79,7 @@ const gotOk = (i: VaultItem) => { const g = gotShown.value ? gotSel.value : 'all
 const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
 const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
 const facet = ref<Facet>(emptyFacet())
-const fcOf = (i: any) => facetOf(i.fc2, i.meta, /^\d{6,10}$/.test(i.codeKey || ''))
+const fcOf = (i: any) => facetOf(i.fc2, i.meta, /^\d{6,10}$/.test(i.codeKey || ''), i.tags)
 const facetList = computed(() => inTab.value.filter(gotOk).map(fcOf))
 // 최저 별점(docs/rating-filter-plan.md)
 const minRating = ref(loadMin('taps-min-rating'))
@@ -91,7 +90,7 @@ const visible = computed(() => {
   const list = inTab.value.filter(gotOk).filter(i => facetOk(fcOf(i), facet.value) && ratingOk(i.rating, minRating.value))
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
     newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
-    domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => a.title.localeCompare(b.title),
+    domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => titleOf(a).localeCompare(titleOf(b)),
     recent: (a, b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0),
     rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || newestCompare(a, b),
   }
@@ -179,7 +178,7 @@ async function saveItem(fields: Record<string, any>) {
   if (!Object.keys(fields).length) { editorOpen.value = false; return }
   const out: Record<string, any> = { ...fields }
   delete out.codeManual
-  if ('title' in fields || 'codeManual' in fields) Object.assign(out, codeFields(fields.title ?? item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || '', item.url, 'codeManual' in fields ? '' : item.code || ''))
+  if ('codeManual' in fields) Object.assign(out, codeFields(urlTitleOf(item) || item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || '', item.url, 'codeManual' in fields ? '' : item.code || ''))
   if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
   if (fields.status === 'done' && item.status !== 'done') out.completedAt = Date.now()
   if (await change(item, out as Fields)) { editorOpen.value = false; detail.value = items.value.find(i => i.id === item.id) || null }
@@ -187,7 +186,7 @@ async function saveItem(fields: Record<string, any>) {
 async function saveCode() {
   const item = detail.value
   if (!item) return
-  await change(item, codeFields(item.title, codeInput.value, item.url))
+  await change(item, codeFields(urlTitleOf(item) || item.title, codeInput.value, item.url))
   detail.value = items.value.find(i => i.id === item.id) || null // 다른 항목에 합쳐졌으면 닫음(목록은 SSE로 갱신)
 }
 
@@ -281,11 +280,11 @@ onBeforeUnmount(() => events?.close())
         <button type="button" class="text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : open(item)">
           <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
           <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
-          <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ item.title || '(제목 없음)' }}</span>
+          <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ titleOf(item) || '(제목 없음)' }}</span>
           <span v-if="item.rating != null" class="pointer-events-none absolute top-0 left-0 flex aspect-[320/216] w-full items-end p-1.5"><span class="rounded-md bg-black/65 px-1.5 text-xs font-semibold text-[#f5b301] tabular-nums">★{{ item.rating }}</span></span>
         </button>
         <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
-          <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
+          <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
           <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.files?.count"> · 파일</template><template v-if="item.nyaa?.downloaded?.count"> · 받음<template v-if="item.nyaa.downloaded.slot"> · {{ item.nyaa.downloaded.slot }}</template></template></span>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="saving.has(item.id)" />
@@ -296,10 +295,10 @@ onBeforeUnmount(() => events?.close())
     <ul v-else class="flex flex-col gap-1" aria-label="저장 항목">
       <li v-if="!shown.length" class="py-8 text-center text-muted">표시할 항목이 없습니다.</li>
       <li v-for="item in shown" :key="item.id" class="flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-elevated" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
-        <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
+        <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
         <span class="grid size-7 shrink-0 place-items-center rounded-md bg-accented text-xs font-bold text-toned" aria-hidden="true">{{ (domain(item.url).replace(/^www\./, '').charAt(0) || '#').toUpperCase() }}</span>
         <button type="button" class="min-w-0 flex-1 text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : open(item)">
-          <span class="block truncate font-medium">{{ item.title || '(제목 없음)' }}</span>
+          <span class="block truncate font-medium">{{ titleOf(item) || '(제목 없음)' }}</span>
           <span class="block truncate text-xs text-muted">{{ sub(item) }}</span>
         </button>
         <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
@@ -311,7 +310,7 @@ onBeforeUnmount(() => events?.close())
       <UPagination v-model:page="page" :total="visible.length" :items-per-page="PER_PAGE" :sibling-count="1" size="sm" show-edges />
     </div>
 
-    <UModal v-model:open="detailOpen" title="상세 정보" :ui="{ description: 'pe-10' }" :description="detail?.title || '(제목 없음)'">
+    <UModal v-model:open="detailOpen" title="상세 정보" :ui="{ description: 'pe-10' }" :description="titleOf(detail) || '(제목 없음)'">
       <template #body>
         <div v-if="detail" class="taps-detail">
           <img v-if="thumbOf(detail)" :src="thumbOf(detail)" alt="" referrerpolicy="no-referrer" />
@@ -323,7 +322,7 @@ onBeforeUnmount(() => events?.close())
       </template>
     </UModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
-    <UModal v-model:open="editOpen" title="메모 / 태그" :description="editing?.title || '(제목 없음)'">
+    <UModal v-model:open="editOpen" title="메모 / 태그" :description="titleOf(editing) || '(제목 없음)'">
       <template #body>
         <form class="flex flex-col gap-3" @submit.prevent="saveEdit">
           <UFormField label="메모"><UTextarea v-model="note" :rows="4" class="w-full" /></UFormField>

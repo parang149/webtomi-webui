@@ -12,9 +12,35 @@ import JobProgress, { type JobState } from './JobProgress.vue'
 import { MIN_RATINGS, ratingOk } from './rating-filter'
 import { ppThumb } from './code'
 import { facetOf } from './FacetBar.vue'
-import { actorApi, actorKey, actorOf, actors, loadActors, putActor } from './actors'
+import { actorApi, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, tagPresets } from './actors'
 
 const toast = useToast()
+// DB 정리(docs/db-delete-cleanup-plan.md 3): 찾기 → 종류별 개수·목록 → 체크한 것만(경고창 = 이 창), 정리 전 서버가 백업
+type CleanItem = { key?: string; id?: number; code?: string; title?: string; name?: string }
+const clean = ref<{ files: number; works: CleanItem[]; touched: CleanItem[]; actors: CleanItem[] } | null>(null)
+const cleanOpen = ref(false), cleanBusy = ref(false)
+const cleanPick = ref<string[]>(['files', 'works', 'actors'])
+const CLEAN_KINDS = [
+  { k: 'files', label: '사라진 파일 기록', hint: '스캔 때 있었다가 지워진 파일' },
+  { k: 'works', label: '빈 작품', hint: '파일이 하나도 없는 작품 정보' },
+  { k: 'touched', label: '빈 작품(별점·메모·편집 있음)', hint: '직접 손댄 정보도 같이 사라집니다' },
+  { k: 'actors', label: '빈 배우', hint: '파일 있는 작품에 안 나오고 손댄 정보 없는 배우' },
+] as const
+const cleanN = (k: string) => !clean.value ? 0 : k === 'files' ? clean.value.files : (clean.value as any)[k].length
+async function openClean() {
+  cleanOpen.value = true; clean.value = null; cleanPick.value = ['files', 'works', 'actors']
+  const r = await actorApi('/api/db/clean')
+  if (r.ok) clean.value = r.data; else { cleanOpen.value = false }
+}
+async function runClean() {
+  cleanBusy.value = true
+  const r = await actorApi('/api/db/clean', 'POST', { kinds: cleanPick.value.filter(k => cleanN(k)) })
+  cleanBusy.value = false
+  if (!r.ok) { toast.add({ title: r.error || '정리 실패', color: 'error' }); return }
+  cleanOpen.value = false
+  toast.add({ title: `DB 정리 끝 · 파일 기록 ${r.data.files} · 작품 ${r.data.works} · 배우 ${r.data.actors}`, color: 'success' })
+  await loadActors()
+}
 // 새로고침해도 그대로(검색어·위 탭·정렬·열린 배우 상세)
 const q = ref(localStorage.getItem('actor-q') || '')
 const view = ref<'all' | 'warn' | 'fav' | 'hidden'>((['all', 'warn', 'fav', 'hidden'].includes(localStorage.getItem('actor-view') || '') ? localStorage.getItem('actor-view') : 'all') as any)
@@ -25,7 +51,12 @@ const F0 = { min: 'all', photo: 'all', src: 'all', fetched: 'all', works: 'all',
 type F = typeof F0
 const f = ref<F>({ ...F0, ...(() => { try { return JSON.parse(localStorage.getItem('actor-filter') || '{}') } catch { return {} } })() })
 watch(f, v => { localStorage.setItem('actor-filter', JSON.stringify(v)) }, { deep: true })
-const activeN = computed(() => Object.entries(f.value).filter(([k, v]) => v !== (F0 as any)[k]).length)
+// 태그 필터(고른 태그를 모두 가진 배우, localStorage actor-tags)
+const tagSel = ref<string[]>((() => { try { const v = JSON.parse(localStorage.getItem('actor-tags') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })())
+watch(tagSel, v => localStorage.setItem('actor-tags', JSON.stringify(v)), { deep: true })
+const hasT = (a: { tags?: string[] }, t: string) => (a.tags || []).some(x => x.toLowerCase() === t.toLowerCase())
+const togT = (t: string) => { tagSel.value = tagSel.value.some(x => x.toLowerCase() === t.toLowerCase()) ? tagSel.value.filter(x => x.toLowerCase() !== t.toLowerCase()) : [...tagSel.value, t] }
+const activeN = computed(() => Object.entries(f.value).filter(([k, v]) => v !== (F0 as any)[k]).length + tagSel.value.length)
 const layout = ref<'grid' | 'list'>(localStorage.getItem('actor-layout') === 'grid' ? 'grid' : 'list')
 watch(layout, v => localStorage.setItem('actor-layout', v))
 // 페이지(고르는 방식은 FC2 DB모드와 같고, 값은 배우 목록만 따로 기억)
@@ -34,7 +65,7 @@ const pageSize = ref([24, 48, 96].includes(Number(localStorage.getItem('actor-pa
 const page = ref(Number(localStorage.getItem('actor-page')) || 1)
 watch(pageSize, v => localStorage.setItem('actor-page-size', String(v)))
 watch(page, v => localStorage.setItem('actor-page', String(v)))
-watch([q, view, sort, pageSize, () => JSON.stringify(f.value)], () => { page.value = 1 })
+watch([q, view, sort, pageSize, () => JSON.stringify(f.value), () => tagSel.value.join('|')], () => { page.value = 1 })
 const picked = ref<number[]>([])
 const selecting = ref(false)
 watch(selecting, on => { if (!on) picked.value = [] })
@@ -96,8 +127,9 @@ const warnN = computed(() => actors.value.filter(isWarn).length)
 const base = computed(() => {
   const k = actorKey(q.value)
   return actors.value.filter(a => (view.value === 'warn' ? isWarn(a) : view.value === 'fav' ? a.fav : view.value === 'hidden' ? a.ignored || !!a.members?.length : !a.ignored)
-    && (!k || a.names.some(n => actorKey(n).includes(k))))
+    && (!k || a.names.some(n => actorKey(n).includes(k))) && tagSel.value.every(t => hasT(a, t)))
 })
+const tagItems = computed(() => actorTagCounts.value.map(t => ({ value: t.name, label: `${t.name} (${base.value.filter(a => hasT(a, t.name)).length})` })))
 const optItems = computed(() => OPTS.map(o => {
   const pool = base.value.filter(a => passF(a, o.key))
   return { ...o, items: o.items.map(i => ({ value: i.value, label: i.value === 'all' ? i.label : `${i.label} (${pool.filter(a => TESTS[o.key](a, i.value)).length})` })) }
@@ -167,8 +199,12 @@ async function create() {
     </div>
     <FilterFold storage-key="actor-filter-open" :active="activeN">
       <div class="flex flex-wrap gap-2">
-        <UButton v-if="activeN" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" @click="f = { ...F0 }">필터 모두 해제</UButton>
+        <UButton v-if="activeN" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" @click="f = { ...F0 }; tagSel = []">필터 모두 해제</UButton>
+        <USelectMenu v-model="tagSel" :items="tagItems" value-key="value" multiple placeholder="태그" aria-label="태그" class="w-44" />
         <USelect v-for="o in optItems" :key="o.key" v-model="f[o.key]" :items="o.items" :aria-label="o.label" class="w-44" />
+      </div>
+      <div v-if="tagPresets.length || tagSel.length" class="flex flex-wrap gap-1 items-center mt-2"><span class="text-xs text-muted">태그</span>
+        <UButton v-for="t in [...new Set([...tagPresets, ...tagSel])]" :key="t" size="xs" :variant="tagSel.some(x => x.toLowerCase() === t.toLowerCase()) ? 'solid' : 'outline'" :color="tagSel.some(x => x.toLowerCase() === t.toLowerCase()) ? 'primary' : 'neutral'" @click="togT(t)">{{ t }}</UButton>
       </div>
     </FilterFold>
     <div class="flex flex-wrap gap-2 items-center">
@@ -186,8 +222,26 @@ async function create() {
         </div>
       </template>
     </UModal>
+    <UModal :open="cleanOpen" title="DB 정리" :ui="{ content: 'sm:max-w-lg' }" @update:open="v => { if (!v && !cleanBusy) cleanOpen = false }">
+      <template #body>
+        <p v-if="!clean" class="text-sm text-muted">찾는 중…</p>
+        <div v-else class="grid gap-3">
+          <p class="text-sm"><UIcon name="i-lucide-triangle-alert" class="text-error align-middle" /> 고른 것을 DB에서 지웁니다. 영상 파일은 그대로이고, 다시 스캔해서 파일이 있으면 다시 생깁니다(별점·메모·태그는 안 돌아옴). 정리 전에 서버가 DB를 백업합니다.</p>
+          <div v-for="c in CLEAN_KINDS" :key="c.k" class="grid gap-1">
+            <UCheckbox :model-value="cleanPick.includes(c.k)" :disabled="!cleanN(c.k)" :label="`${c.label} ${cleanN(c.k).toLocaleString()}`" :description="c.hint" @update:model-value="v => cleanPick = v ? [...cleanPick, c.k] : cleanPick.filter(x => x !== c.k)" />
+            <details v-if="c.k !== 'files' && cleanN(c.k)" class="ms-6 text-xs text-muted"><summary class="cursor-pointer">목록 보기</summary>
+              <div class="max-h-40 overflow-auto">{{ (clean as any)[c.k].slice(0, 300).map((x: CleanItem) => x.name || x.code || x.key).join(', ') }}<template v-if="cleanN(c.k) > 300"> 외 {{ cleanN(c.k) - 300 }}</template></div>
+            </details>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full"><UButton variant="ghost" color="neutral" :disabled="cleanBusy" @click="cleanOpen = false">취소</UButton><UButton color="error" icon="i-lucide-eraser" :loading="cleanBusy" :disabled="!clean || !cleanPick.some(k => cleanN(k))" @click="runClean">정리</UButton></div>
+      </template>
+    </UModal>
     <div class="flex flex-wrap gap-2 items-center">
       <UButton size="sm" variant="soft" icon="i-lucide-plus" @click="newOpen = true">새 배우</UButton>
+      <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-eraser" @click="openClean">DB 정리</UButton>
       <UButton size="sm" :variant="selecting ? 'solid' : 'soft'" color="neutral" icon="i-lucide-list-checks" @click="selecting = !selecting">{{ selecting ? `${picked.length}명 선택` : '선택' }}</UButton>
       <template v-if="selecting"><UButton size="sm" variant="ghost" color="neutral" @click="picked = list.map(a => a.id)">전체 선택 ({{ list.length }})</UButton></template>
       <template v-if="picked.length"><UButton size="sm" :disabled="picked.length < 2" icon="i-lucide-merge" @click="merge">합치기</UButton><UButton size="sm" variant="ghost" color="neutral" @click="picked = []">해제</UButton></template>
@@ -199,15 +253,16 @@ async function create() {
     </template>
     <div v-if="layout === 'grid'" class="cards">
       <div v-for="a in pageItems" :key="a.id" class="card" :class="{ on: picked.includes(a.id) }">
-        <button type="button" class="pic" @click="tap(a.id)"><img v-if="a.photo" :src="`/api/actors/${a.id}/photo?v=${a.photo}`" alt="" loading="lazy" /><UIcon v-else name="i-lucide-user" class="size-10 text-muted" /></button>
-                <button type="button" class="cap" @click="tap(a.id)"><b><template v-if="isWarn(a)">⚠ </template>{{ a.name }}</b><small class="text-muted"><span v-if="a.rating" class="star">★{{ a.rating }}</span><span v-if="a.fav" class="heart">♥</span><template v-if="a.rating || a.fav"> · </template>작품 {{ count.get(a.name) || 0 }}<template v-if="dbCount.get(a.name)"> (DB {{ dbCount.get(a.name) }})</template></small></button>
+        <button type="button" class="pic" @click="tap(a.id)"><img v-if="a.photo" :src="`/api/actors/${a.id}/photo?v=${a.photo}`" alt="" loading="lazy" /><UIcon v-else name="i-lucide-user" class="size-10 text-muted" /><span v-if="a.rating || a.fav" class="rb"><span v-if="a.rating" class="star">★{{ a.rating }}</span><span v-if="a.fav" class="heart">♥</span></span></button>
+                <button type="button" class="cap" @click="tap(a.id)"><b><template v-if="isWarn(a)">⚠ </template>{{ a.name }}</b><small class="text-muted">작품 {{ count.get(a.name) || 0 }}<template v-if="dbCount.get(a.name)"> (DB {{ dbCount.get(a.name) }})</template></small></button>
+        <div v-if="a.tags?.length" class="gtags"><button v-for="t in a.tags.slice(0, 3)" :key="t" type="button" class="gtag" @click="tagSel = [t]">{{ t }}</button><small v-if="a.tags.length > 3" class="text-muted">+{{ a.tags.length - 3 }}</small></div>
       </div>
     </div>
     <ul v-else class="rows">
       <li v-for="a in pageItems" :key="a.id" :class="{ on: picked.includes(a.id) }">
         <button type="button" class="row" @click="tap(a.id)">
           <span class="n"><template v-if="isWarn(a)">⚠ </template>{{ a.name }}</span>
-          <small class="text-muted"><span v-if="a.rating" class="star">★{{ a.rating }}</span><span v-if="a.fav" class="heart">♥</span><template v-if="a.rating || a.fav"> · </template>{{ a.names.length > 1 ? `예명 ${a.names.length - 1} · ` : '' }}작품 {{ count.get(a.name) || 0 }}<template v-if="dbCount.get(a.name)"> (DB {{ dbCount.get(a.name) }})</template></small>
+          <small class="text-muted"><span v-if="a.rating" class="star">★{{ a.rating }}</span><span v-if="a.fav" class="heart">♥</span><template v-if="a.rating || a.fav"> · </template>{{ a.names.length > 1 ? `예명 ${a.names.length - 1} · ` : '' }}작품 {{ count.get(a.name) || 0 }}<template v-if="dbCount.get(a.name)"> (DB {{ dbCount.get(a.name) }})</template><template v-if="a.tags?.length"> · <span class="tg">{{ a.tags.slice(0, 3).join(' · ') }}<template v-if="a.tags.length > 3"> 외 {{ a.tags.length - 3 }}</template></span></template></small>
         </button>
       </li>
     </ul>
@@ -223,16 +278,18 @@ async function create() {
         </div>
       </template>
     </UModal>
-    <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" :nav="work ? null : actorNav" @close="closeDetail" @open="openWork" @step="d => { const n = list[(actorNav?.index ?? -1) + d]; if (n) { editNew = false; openId = n.id } }" />
+    <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" :nav="work ? null : actorNav" @tag="t => { tagSel = [t]; closeDetail() }" @close="closeDetail" @open="openWork" @step="d => { const n = list[(actorNav?.index ?? -1) + d]; if (n) { editNew = false; openId = n.id } }" />
     <Fc2Detail :group="work" :views="(workDb ? libs.d : libs.l)?.watch || {}" :items="Object.values((workDb ? libs.d : libs.l)?.info || {}).map(x => x.item).filter(Boolean)" @close="work = undefined" @actor="id => { work = undefined; openId = id }" @changed="workChanged" @watched="(k, w) => { const x = workDb ? libs.d : libs.l; if (x) x.watch = { ...x.watch, [k]: w } }" />
   </section>
 </template>
 
 <style scoped>
 .pager{display:flex;justify-content:center;margin:8px 0}
+.rb{position:absolute;left:6px;bottom:6px;display:flex;gap:4px;align-items:center;padding:2px 7px;border-radius:6px;background:#18181b;font-size:.8rem;font-weight:600}.rb .heart{margin-left:0}.gtags{display:flex;gap:4px;align-items:center;padding:0 8px 8px;margin-top:-4px;overflow:hidden;white-space:nowrap}.gtag{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;padding:1px 6px;border-radius:5px;font-size:.72rem;color:var(--ui-primary);background:color-mix(in srgb,var(--ui-primary) 14%,var(--ui-bg));cursor:pointer}
 .star{color:#facc15}.heart{color:#ef4444;margin-left:3px}
 .rows{display:grid;gap:2px}.rows li{display:flex;gap:8px;align-items:center;border-radius:6px}.rows li.on{outline:2px solid var(--ui-primary);outline-offset:-2px}.row{flex:1;display:flex;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;text-align:left;cursor:pointer;min-width:0}.row:hover{background:var(--ui-bg-elevated)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}.card{position:relative;display:grid;gap:4px;border-radius:8px;overflow:hidden;background:var(--ui-bg-elevated)}.card.on{outline:2px solid var(--ui-primary)}
 .pic{position:relative;aspect-ratio:3/4;min-height:0;overflow:hidden;display:grid;place-items:center;cursor:pointer;background:var(--ui-bg-accented)}.pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cap{display:grid;gap:2px;padding:4px 8px 8px;text-align:left;cursor:pointer;min-width:0}.cap b{font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tg{color:var(--ui-primary)}
 </style>

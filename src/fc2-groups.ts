@@ -1,13 +1,13 @@
 // FC2 라이브러리 작품 묶음(파일 + 작품 정보 → 품번별 작품) 공용: 라이브러리 목록·작품 상세창·배우 DB 탭(docs/fc2-detail-split-plan.md)
 import { ref, watch } from 'vue'
 import type { Fc2Info } from './code'
-import { ppThumb } from './code'
+import { ppThumb, titleOf, urlTitleOf } from './code'
 import type { Favorite } from './FacetBar.vue'
 
-export type File = { id: number; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
+export type File = { id: number; manual?: boolean; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
 export type Meta = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null; mosaic?: string | null; makerCodes?: { code: string; site?: string | null }[]; edited?: string[]; filled?: boolean }
 export type Info = { meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
-export type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; thumb: string; text: string }
+export type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; fromFile?: boolean; urlTitle?: boolean; thumb: string; text: string }
 export type Watch = Record<string, { count: number; last: number }>
 export type LibData = { files: File[]; info: Record<string, Info>; watch: Watch; favorites: Favorite[]; inLibrary: string[]; groups: Group[] }
 
@@ -22,8 +22,9 @@ export function buildGroups(files: File[], info: Record<string, Info>): Group[] 
       const i = f.code ? info[f.key ?? f.code] : undefined
       const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
       const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
-      g = { key, code: f.code, site: f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: fc2?.title || (i?.title && i.title !== f.code ? i.title : '') || fname(f.path), thumb: ppThumb(fc2?.thumb) || i?.thumb || (meta?.edited?.includes('thumb') && meta.thumb ? meta.thumb : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
-      g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
+      const nc = !!i?.item?.noCode
+      g = { key, code: nc ? null : f.code, site: nc ? null : f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: titleOf(i?.item) || fname(f.path), fromFile: !titleOf(i?.item), urlTitle: !(i?.item?.title || '').trim() && !!urlTitleOf(i?.item), thumb: ppThumb(fc2?.thumb) || ppThumb(i?.thumb) || (meta?.edited?.includes('thumb') && meta.thumb ? ppThumb(meta.thumb) : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
+      g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), ...(i?.item?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
       map.set(key, g)
     }
     g.files.push(f); g.size += f.size; g.mtime = Math.max(g.mtime, f.mtime)
@@ -57,7 +58,14 @@ export function stripCode(t: string, code: string | null): string {
   if (open[1]) { const close = /^\s*[\]】)]/.exec(t.slice(i)); if (!close) return t; i += close[0].length }
   return t.slice(i).replace(/^[\s:：\-–]+/, '') || t
 }
-export const shownTitle = (g?: Group) => g ? (titleCode.value ? g.title : stripCode(g.title, g.code)) : ''
+// 제목이 파일 이름이면(작품 정보 없음) 품번을 떼지 않음
+// 작품 정보 제목은 '사이트 이름 + 품번 + 원래 제목'으로 저장됨 → 끝이 MetaTube 원래 제목이면 그것만
+export const shownTitle = (g?: Group) => {
+  if (!g) return ''
+  // 품번 떼기는 페이지 제목(주소 제목)일 때만, 작품 제목·파일 이름은 그대로
+  if (titleCode.value || !g.urlTitle) return g.title
+  return stripCode(g.title, g.code)
+}
 
 // HTTP(LAN)에선 clipboard API가 없어 임시 입력칸으로 복사. 메뉴가 닫히며 포커스를 가져가므로 한 틱 뒤에, 열린 창(dialog) 안에 붙여서
 export function copyText(text: string, what: string, toast: { add: (t: any) => void }) {

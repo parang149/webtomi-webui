@@ -237,7 +237,7 @@ const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['
 // 편집에서 정한 'DB 정보 채워짐'(filled)이 있으면 그것대로
 const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.filled
 // 목록을 다시 읽으면 열린 상세 창도 같은 품번의 새 정보로
-watch(() => groups.value, gs => { const d = detail.value; if (d) { const id = d.info?.item?.id; const n = gs.find(g => g.key === d.key) || (id ? gs.find(g => g.info?.item?.id === id) : undefined); if (n && n !== d) detail.value = n } })
+watch(() => groups.value, gs => { const d = detail.value; if (d) { const id = d.info?.item?.id; const n = gs.find(g => g.key === d.key) || (id ? gs.find(g => g.info?.item?.id === id) : undefined) || (d.files[0] ? gs.find(g => g.files.some(f => f.id === d.files[0].id)) : undefined); if (n && n !== d) detail.value = n } })
 const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
 // FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
 const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
@@ -254,13 +254,13 @@ const kinds = computed(() => [
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
 ].map(k => ({ value: k.value, label: k.label, suffix: k.n.toLocaleString() })))
 // 사이트(서버 site_of): 품번 표시·필터
-const SITE_LABEL: Record<string, string> = { fc2: 'FC2', '10musume': '10musume', '1pondo': '1pondo', pacopacomama: 'pacopacomama', caribbeancom: 'Caribbeancom', caribbeancompr: 'CaribbeancomPR', heyzo: 'HEYZO', tokyohot: 'Tokyo-Hot', jav: '일반' }
+const SITE_LABEL: Record<string, string> = { fc2: 'FC2', '10musume': '10musume', '1pondo': '1pondo', pacopacomama: 'pacopacomama', caribbeancom: 'Caribbeancom', caribbeancompr: 'CaribbeancomPR', heyzo: 'HEYZO', heydouga: 'Heydouga', h4610: 'H4610', h0930: 'H0930', c0930: 'C0930', tokyohot: 'Tokyo-Hot', jav: '일반' }
 const codeLabel = (g: Group) => g.site === 'fc2' ? `FC2-PPV-${g.code}` : g.code || ''
 const site = ref(localStorage.getItem(FP + 'site') || 'all')
 watch([q, root, kind, site], ([a, b, c, d]) => { localStorage.setItem(FP + 'q', a); localStorage.setItem(FP + 'root', b); localStorage.setItem(FP + 'kind', c); localStorage.setItem(FP + 'site', d) })
 const sites = computed(() => [{ value: 'all', label: '전체 사이트' }, ...[...new Set(groups.value.map(g => g.site).filter(Boolean) as string[])].map(s => ({ value: s, label: `${SITE_LABEL[s] || s} ${groups.value.filter(g => g.site === s).length}` }))])
 const cardTags = (g: Group) => fcOf(g).tags
-const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2')
+const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2', g.info?.item?.tags)
 const SORTS = [{ value: 'mtime', label: '받은 날짜순' }, { value: 'date', label: '판매일순' }, { value: 'code', label: '품번순' }, { value: 'title', label: '제목순' }, { value: 'rating', label: '별점순' }, { value: 'watched', label: '본 횟수순' }, { value: 'last', label: '최근 본 순' }]
 const sort = ref(SORTS.some(s => s.value === localStorage.getItem('fc2-sort')) ? localStorage.getItem('fc2-sort')! : 'mtime')
 watch(sort, v => { localStorage.setItem('fc2-sort', v) })
