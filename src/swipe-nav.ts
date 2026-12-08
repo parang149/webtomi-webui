@@ -1,7 +1,7 @@
 /** 상세창 이전·다음 넘기기 판정(docs/fc2-paging-plan.md) */
-/** 가로로 60px 넘게, 세로보다 크게 밀면: 왼쪽 → 다음(1), 오른쪽 → 이전(-1) */
+/** 가로로 50px 넘게, 수평에서 40° 안쪽으로 밀면: 왼쪽 → 다음(1), 오른쪽 → 이전(-1) */
 export function swipeStep(dx: number, dy: number): -1 | 0 | 1 {
-  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return 0
+  if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.2) return 0
   return dx < 0 ? 1 : -1
 }
 type KeyLike = { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; target?: unknown }
@@ -22,4 +22,9 @@ export function swipeBlocked(t: unknown): boolean {
     el = el.parentElement
   }
   return false
+}
+/** 손가락이 10px 넘게 움직였을 때 방향 정하기: 가로(h, 40° 안쪽)·세로(v)·아직(null) */
+export function swipeLock(dx: number, dy: number): 'h' | 'v' | null {
+  if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return null
+  return Math.abs(dx) >= Math.abs(dy) * 1.2 ? 'h' : 'v'
 }

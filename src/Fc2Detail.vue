@@ -7,7 +7,8 @@ import StarRating from './StarRating.vue'
 import { actorOf } from './actors'
 import { buildSuggest } from './suggest'
 import { editTaps } from './vault-client'
-import { keyStep, swipeBlocked, swipeStep } from './swipe-nav'
+import { keyStep } from './swipe-nav'
+import { useSwipeFollow } from './swipe-follow'
 import { copyText, fname as name, refetchOne, shownTitle, type File, type Group, type Watch } from './fc2-groups'
 import type { Facet } from './FacetBar.vue'
 const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
@@ -154,9 +155,7 @@ watch(() => g.value?.key, () => {
 // 맨 아래 유지: 썸네일이 늦게 뜨면 높이가 바뀌므로 한 번 더 맞춤
 function onThumb() { if (!stick) return; stick = false; const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (box) box.scrollTop = box.scrollHeight }
 function onKey(e: KeyboardEvent) { if (!g.value || !props.nav) return; const d = keyStep(e); if (d) { e.preventDefault(); go(d) } }
-let touch: { x: number; y: number } | null = null
-function tStart(e: TouchEvent) { touch = props.nav && e.touches.length === 1 && !swipeBlocked(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null }
-function tEnd(e: TouchEvent) { if (!touch) return; const t = e.changedTouches[0]; const d = swipeStep(t.clientX - touch.x, t.clientY - touch.y); touch = null; if (d) go(d) }
+useSwipeFollow(dBody, d => !!props.nav && !!g.value && !dBusy.value && !editorOpen.value && !playing.value && props.nav.index + d >= 0 && props.nav.index + d < props.nav.total, d => go(d))
 const mq = window.matchMedia('(max-width: 639px)'); const onMq = () => { mobile.value = mq.matches }
 onMounted(() => { window.addEventListener('keydown', onKey); mq.addEventListener('change', onMq) })
 onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEventListener('change', onMq) })
@@ -167,7 +166,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
     <UModal :open="!!g" :title="shownTitle(g)" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }" @update:open="v => { if (!v) emit('close') }">
       <template v-if="g && nav" #footer><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="nav.index <= 0 || !!dBusy" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="nav.index >= nav.total - 1 || !!dBusy" @click="go(1)" /></template>
       <template #body>
-        <div v-if="g" ref="dBody" class="fc2-g" @touchstart.passive="tStart" @touchend="tEnd">
+        <div v-if="g" ref="dBody" class="fc2-g">
           <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="onThumb" />
           <div class="play-row">
             <UButton v-if="g.files.length === 1" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>
