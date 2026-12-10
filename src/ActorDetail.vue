@@ -94,7 +94,7 @@ async function search() {
   if (!a.value) return
   results.value = null
   for (const q of [a.value.name, ...a.value.names.filter(n => n !== a.value!.name)].slice(0, 3)) {
-    const r = await run('mt', `/api/actors/metatube/search?q=${encodeURIComponent(q)}`, 'GET')
+    const r = await run('mt', `/api/actors/metatube/search?q=${encodeURIComponent(q)}&id=${a.value?.id ?? ''}`, 'GET')
     if (!r.ok) return
     const list: any[] = r.data.results || []
     if (list.length) {
@@ -122,7 +122,7 @@ type Cand = { src: string; url?: string | null; key?: string | null }
 const pickOpen = ref(false)
 const cands = ref<Cand[]>([])
 const fileIn = ref<HTMLInputElement>()
-const candImg = (c: Cand) => c.url ? (ppThumb(c.url) || c.url) : `/api/meta/cover/${encodeURIComponent(c.key || '')}`
+const candImg = (c: Cand) => c.url ? (ppThumb(c.url) || c.url) : `/api/thumb/${encodeURIComponent(c.key || '')}`
 async function openPick() {
   pickOpen.value = true; cands.value = []
   const r = await actorApi(`/api/actors/${props.id}/photos`)

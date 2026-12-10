@@ -5,6 +5,7 @@ import EqualTabs from './EqualTabs.vue'
 import ActorsPane from './ActorsPane.vue'
 import Fc2DbSettings from './Fc2DbSettings.vue'
 import DbOrder from './DbOrder.vue'
+import DbClean from './DbClean.vue'
 import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
 const ALL = [{ label: '배우', value: 'actors' }, { label: 'FC2 DB모드', value: 'fc2db' }, { label: 'DB설정', value: 'setting' }]
 // FC2 DB모드 탭은 DB설정의 스위치를 켰을 때만
@@ -23,6 +24,11 @@ watch(sub, v => history.replaceState(history.state, '', `#settings/db/${v}`), { 
     <div v-else class="grid gap-5">
       <USwitch :model-value="fc2DbMode" label="FC2 DB모드" description="켜면 'FC2 DB모드' 탭이 생깁니다. 라이브러리에 안 보이는 폴더를 스캔해 DB를 미리 만들고 확인합니다." @update:model-value="v => setFc2DbMode(!!v)" />
       <DbOrder />
+      <div class="grid gap-2">
+        <h3 class="font-semibold">DB 정리</h3>
+        <p class="text-sm text-muted">작품을 지우면 그 작품에만 나오던 배우가 빈 배우가 되니, 작품 DB 정리를 먼저 하세요.</p>
+        <div class="flex flex-wrap gap-2"><DbClean kind="works" /><DbClean kind="actors" /></div>
+      </div>
     </div>
   </div>
 </template>

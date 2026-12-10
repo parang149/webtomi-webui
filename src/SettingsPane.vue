@@ -2,7 +2,6 @@
 import RedditProxySettings from './RedditProxySettings.vue'
 import AppSelect from './AppSelect.vue'
 import CompareSelect from "./OptionSelect"
-import { trackLibraryTask } from './organize-job'
 import { previewName } from './name-preview'
 import { computed, onMounted, ref } from 'vue'
 import MaintenancePane from './MaintenancePane.vue'
@@ -16,39 +15,6 @@ const policyHelp: Record<string, string> = {
   current: '작품 2개를 동시에 받고, 실패한 페이지는 짧게 최대 3번 시도합니다.',
   desktop: '작품 2개, 작품당 4페이지를 동시에 받고, 일시적 오류는 약 1초 간격으로 최대 20번 다시 시도합니다.',
   safe: '작품 1개씩, 페이지 사이에 0.5~1.5초 간격을 두고 일시적 오류는 2초~1분 간격으로 최대 7번 다시 시도합니다.',
-}
-const databaseFile = ref<HTMLInputElement>()
-const importing = ref(false)
-const importMessage = ref('')
-
-async function importLibrary(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  importing.value = true
-  importMessage.value = ''
-  try {
-    const preview = await fetch('/api/library/import?preview=true', { method: 'POST', body: file })
-    if (!preview.ok) throw new Error(await preview.text())
-    const count: { works: number; files: number } = await preview.json()
-    if (!count.files) {
-      importMessage.value = '현재 Hitomi 폴더와 경로가 일치하는 파일이 없습니다.'
-      return
-    }
-    if (!window.confirm(`작품 ${count.works.toLocaleString()}개, 파일 ${count.files.toLocaleString()}개를 가져올까요?`)) return
-    const imported = await trackLibraryTask('DB 가져오기', async (): Promise<typeof count> => {
-      const response = await fetch('/api/library/import', { method: 'POST', body: file })
-      if (!response.ok) throw new Error(await response.text())
-      return response.json()
-    }, result => result.files)
-    importMessage.value = `라이브러리 파일 ${imported.files.toLocaleString()}개를 가져왔습니다.`
-    emit('libraryChanged')
-  } catch (error) {
-    importMessage.value = `DB 가져오기 실패 · ${String(error)}`
-  } finally {
-    input.value = ''
-    importing.value = false
-  }
 }
 type CacheSettings = { prefetch: boolean; prefetch_pages: number; retention_hours: number; cache_mb: number }
 type Preferences = CacheSettings & { cover_cache_mb: number; server_offset?: number | null;
@@ -304,11 +270,6 @@ onMounted(() => run(load))
     <UButton type="submit" class="primary-button" :disabled="busy || !!folderTarget">설정 저장</UButton>
   </form>
   <UButton variant="outline" color="neutral" v-else-if="!busy" @click="run(load)">다시 불러오기</UButton>
-  <div v-if="settings && section === 'library'">
-    <input ref="databaseFile" type="file" accept=".db" hidden :disabled="importing" @change="importLibrary" />
-    <UButton variant="outline" color="neutral" type="button" :disabled="importing" @click="databaseFile?.click()">DB 가져오기</UButton>
-    <p v-if="importing || importMessage" role="status">{{ importing ? 'DB 가져오는 중…' : importMessage }}</p>
-  </div>
   <MaintenancePane v-if="settings && section === 'library'" @organize="(token, trial, total) => emit('organize', token, trial, total)" />
   <p v-if="error" role="alert">{{ error }}</p>
   <p v-if="message" role="status">{{ message }}</p>

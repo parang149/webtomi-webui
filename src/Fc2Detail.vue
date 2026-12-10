@@ -127,7 +127,23 @@ async function register() {
 }
 watch(() => g.value?.info?.item, it => { if (it && wantEdit) { wantEdit = false; editorOpen.value = true } })
 // 편집 창 썸네일 고르기: 영상 장면 다섯 장
-const frames = computed(() => { const f = g.value?.files[0]; return f ? [10, 20, 30, 50, 70].map(p => `/api/fc2/file/${f.id}/frame/${p}`) : [] })
+const frameBase = computed(() => { const f = g.value?.files[0]; return f ? `/api/fc2/file/${f.id}/frame/` : undefined })
+// 작품 페이지 주소로 가져오기: 품번이 다르면 확인 뒤 다시(force)
+const SRC_NAME: Record<string, string> = { fc2db: 'FC2DB', paipancon: 'paipancon', fc2: 'MetaTube FC2', page: '페이지 제목·그림' }
+async function fetchUrl(url: string, force = false): Promise<void> {
+  const key = g.value?.key; if (!key) return
+  const r = await fetch('/api/meta/from-url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, url, force }) }).catch(() => null)
+  const j = await r?.json().catch(() => null)
+  if (r?.status === 409 && !force) { if (confirm(`주소의 품번(${j?.code})이 이 작품과 다릅니다. 그래도 가져올까요?`)) return fetchUrl(url, true); return }
+  if (!r?.ok) { toast.add({ title: '가져오지 못했습니다', description: j?.error || '', color: 'error' }); return }
+  const s = String(j?.source || '')
+  toast.add({ title: '작품 정보를 가져왔습니다', description: SRC_NAME[s] || (s.startsWith('metatube:') ? `MetaTube ${s.slice(9)}` : s), duration: 4000 })
+  emit('changed', true)
+}
+// 썸네일 올린 뒤 편집 창을 닫으면 목록 다시 읽기(저장 안 해도)
+let thumbUp = false
+watch(editorOpen, o => { if (!o && thumbUp) { thumbUp = false; emit('changed', true) } })
+const clearFrames = () => { const f = g.value?.files[0]; if (f) fetch(`/api/fc2/file/${f.id}/frames`, { method: 'DELETE', headers: { 'x-hitomi-request': '1' } }).catch(() => {}) }
 function askCode() {
   const c = prompt("품번을 넣으세요.\n예: 081615_131-1PON, HEYZO 3640, SONE-778\n품번이 없는 영상은 아무 이름(예: myfans-kuzu-01)을 넣고 편집 창에서 정보를 넣은 뒤 'DB 정보 채워짐'을 켜세요.")
   if (c?.trim()) setFileCode(c.trim())
@@ -270,7 +286,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
         </div>
       </template>
     </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="g?.info?.item || null" :busy="saving" :suggest="suggest" :img-src="ppThumb" :frames="frames" @save="saveItem"><template #extra><UButton v-if="g?.info?.item" type="button" icon="i-lucide-trash-2" variant="ghost" color="error" class="me-auto" @click="delOpen = true">DB에서 삭제</UButton></template></ItemEditor>
+    <ItemEditor v-model:open="editorOpen" :item="g?.info?.item || null" :busy="saving" :suggest="suggest" :img-src="ppThumb" :frame-base="frameBase" :upload-url="g?.info?.item && g?.key ? `/api/thumb/${encodeURIComponent(g.key)}/upload` : undefined" @uploaded="thumbUp = true" :fetch-url="g?.info?.item && g?.key ? fetchUrl : undefined" @save="saveItem" @clear-frames="clearFrames"><template #extra><UButton v-if="g?.info?.item" type="button" icon="i-lucide-trash-2" variant="ghost" color="error" class="me-auto" @click="delOpen = true">DB에서 삭제</UButton></template></ItemEditor>
     <UModal :open="!!playing" :title="playing ? name(playing.path) : ''" :ui="{ content: 'sm:max-w-5xl', title: 'pe-10' }" @update:open="v => { if (!v) playing = undefined }">
       <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched" />
         <div v-if="playingGroup?.info?.item" class="player-rating"><StarRating :model-value="ratingOf(playingGroup)" label="별점" @update:model-value="v => rate(playingGroup, v)" /></div></template>

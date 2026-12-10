@@ -29,7 +29,6 @@ import GalleryCard from './GalleryCard.vue'
 import GalleryDetail from './GalleryDetail.vue'
 import SearchFavChips from './SearchFavChips.vue'
 import { anyFav, ehentaiEntry, ehentaiFav, ehentaiTerm, loadGalleryFavs, type GalleryFav } from './gallery-fav'
-import { infoCacheMode } from './info-cache'
 
 const props = defineProps<{ localCovers?: Map<string, string>; openLocal?: (id: number) => boolean; detailItem?: EhentaiGallery; readerDetail?: boolean; downloadedIds: Set<number> }>()
 const emit = defineEmits<{ detail: [EhentaiGallery]; closeDetail: []; read: [EhentaiGallery, number, string]; libraryChanged: [] }>()
@@ -333,7 +332,7 @@ async function search(cursor?: number, previous = false) {
         <template #body><div class="gallery-detail">
           <template v-if="displayedDetail">
         
-        <GalleryDetail :refreshable="infoCacheMode === 'week'" :refreshing="refreshing" @refresh="refreshDetail" :title="displayedDetail.title" :cover="localCovers?.get(`ehentai:${displayedDetail.id}`) ?? (displayedDetail.thumb ? ehentaiCover(displayedDetail.thumb) : '')" :kind="displayedDetail.category" :info="(detailMetadata.language || '언어 정보 없음') + (displayedDetail.pages ? ` · ${displayedDetail.pages}페이지` : '')" :rating="displayedDetail.rating" :id="displayedDetail.id" :fields="detailMetadata.fields.map(f => ({ name: f.label, values: f.values }))" :tags="detailMetadata.tags" :uploader="displayedDetail.uploader" :external-url="displayedDetail.url" external-label="E-Hentai에서 열기" :date="displayedDetail.posted ? `업로드 ${displayedDetail.posted}` : ''">
+        <GalleryDetail refreshable :refreshing="refreshing" @refresh="refreshDetail" :title="displayedDetail.title" :cover="localCovers?.get(`ehentai:${displayedDetail.id}`) ?? (displayedDetail.thumb ? ehentaiCover(displayedDetail.thumb) : '')" :kind="displayedDetail.category" :info="(detailMetadata.language || '언어 정보 없음') + (displayedDetail.pages ? ` · ${displayedDetail.pages}페이지` : '')" :rating="displayedDetail.rating" :id="displayedDetail.id" :fields="detailMetadata.fields.map(f => ({ name: f.label, values: f.values }))" :tags="detailMetadata.tags" :uploader="displayedDetail.uploader" :external-url="displayedDetail.url" external-label="E-Hentai에서 열기" :date="displayedDetail.posted ? `업로드 ${displayedDetail.posted}` : ''">
           <template #actions>
           <UButton v-if="!readerDetail" class="read-button" :disabled="opening" @click="openReader(displayedDetail)">{{ opening ? '여는 중…' : readLabel(displayedDetail) }}</UButton>
           <UButton variant="outline" color="neutral" :disabled="submittingDownload !== undefined || isDownloaded(displayedDetail.id) || isDownloading(displayedDetail.id)" @click="download(displayedDetail)">{{ downloadLabel(displayedDetail.id) }}</UButton>

@@ -104,12 +104,14 @@ export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.ex
 export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null; filled?: boolean; edited?: string[]; javtenUrl?: string; actorsHidden?: boolean; sellerAlt?: { name: string }[]; from?: Partial<Record<'actors' | 'tags' | 'seller', Record<string, string[]>>> }
 // MetaTube 작품 정보(서버가 FC2 외 품번에 채움, docs/av-meta-plan.md)
 export type MetaInfo = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; thumb?: string | null; cover?: string | null }
-// paipancon 썸네일은 서버가 VPN으로 받아 둔 주소로(VPN 없는 기기에서도 보이게)
 const SRC: Record<string, string> = { fc2: 'FC2', javten: 'javten', paipancon: 'paipancon' }
-// 바깥 그림은 서버가 대신 받아 보여 줌(기기 망·VPN·Referer와 상관없이): paipancon 표지는 /api/fc2/cover, 그 밖 http(s)는 /api/img
-export const ppThumb = (u?: string | null) => { const m = /^https:\/\/paipancon\.com\/fc2daily\/data\/FC2-PPV-(\d+)\/cover\.jpg$/.exec(u || ''); return m ? `/api/fc2/cover/${m[1]}` : /^https?:\/\//.test(u || '') ? `/api/img?u=${encodeURIComponent(u!)}` : u || '' }
+// 바깥 그림은 서버가 대신 받아 보여 줌(저장 안 함)
+export const ppThumb = (u?: string | null) => /^https?:\/\//.test(u || '') ? `/api/img?u=${encodeURIComponent(u!)}` : u || ''
+/** 작품 대표 썸네일(서버 data/thumbs, 후보 중 해상도 큰 것): 후보가 하나라도 있을 때 */
+export const hasThumb = (i: any) => !!(i?.supjav?.thumb || i?.fc2?.thumb || Object.keys(i?.fc2?.thumbs || {}).length || i?.meta?.thumb || i?.meta?.cover || i?.thumb)
+export const workThumb = (key: string) => `/api/thumb/${encodeURIComponent(key)}`
 export const thumbOf = (i: { supjav?: { thumb?: string | null }; fc2?: Fc2Info | null; meta?: MetaInfo | null; codeKey?: string | null }) =>
-  ppThumb(i.supjav?.thumb) || ppThumb(i.fc2?.thumb) || (i.codeKey && (i.meta?.thumb || i.meta?.cover) ? `/api/meta/cover/${encodeURIComponent(i.codeKey)}` : '')
+  i.codeKey && hasThumb(i) ? workThumb(i.codeKey) : ppThumb(i.supjav?.thumb) || ppThumb(i.fc2?.thumb)
 function metaRows(m?: MetaInfo | null): [string, string][] {
   if (!m) return []
   if (m.missing) return [['작품 정보', '찾지 못함']]

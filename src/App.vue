@@ -16,7 +16,6 @@ const workTab = ref<'downloads' | 'library'>('downloads')
 import ViewToggle from './ViewToggle.vue'
 import GalleryCard from './GalleryCard.vue'
 import EqualTabs from './EqualTabs.vue'
-import { loadInfoCacheMode } from './info-cache'
 import { scrollToControls, useIncremental } from './incremental'
 import GalleryDetail from './GalleryDetail.vue'
 import SourceTabs from './SourceTabs.vue'
@@ -45,8 +44,11 @@ const menu = [
 type ToonBook = { site?: ComicSite; series: number; seriesTitle: string; episodes: { id: number; title: string }[]; local?: boolean }
 type Book = { id: string; title: string; pages: number; remote?: boolean; ehentaiToken?: string; toon?: ToonBook; ehentaiDetails?: EhentaiDetails; readable?: boolean; formats?: string[]; download_sort_at?: number; metadata?: { id?: number; ehentai_id?: number; source?: string; toon_series?: number; toon_episode?: number; series_title?: string; title?: string; type?: string; language?: string; artists?: string[]; groups?: string[]; parodys?: string[]; characters?: string[]; tags?: {tag:string;female?:number;male?:number}[]; uploader?: string; uploaded?: string; downloaded_at?: number; comicinfo_updated_at?: number; ehentai_token?: string } }
 const books = ref<Book[]>([])
-const downloadedIds = computed(() => new Set(books.value.flatMap(book => Number(book.metadata?.id) > 0 ? [Number(book.metadata?.id)] : [])))
-const downloadedEhentaiIds = computed(() => new Set(books.value.flatMap(book => book.metadata?.ehentai_id ? [book.metadata.ehentai_id] : [])))
+// 받은 작품: 라이브러리 목록 + 서버 hitomi.sqlite3(같은 번호 작품이면 Hitomi·E-Hentai 어느 쪽에서 받아도 둘 다 받음)
+const owned = ref<{ hitomi: number[]; ehentai: number[] }>({ hitomi: [], ehentai: [] })
+const downloadedIds = computed(() => new Set([...books.value.flatMap(book => Number(book.metadata?.id) > 0 ? [Number(book.metadata?.id)] : []), ...owned.value.hitomi]))
+const downloadedEhentaiIds = computed(() => new Set([...books.value.flatMap(book => book.metadata?.ehentai_id ? [Number(book.metadata.ehentai_id)] : []), ...owned.value.ehentai]))
+async function loadOwned() { try { const r = await fetch('/api/galleries/owned'); if (r.ok) owned.value = await r.json() } catch { /* 표시만 덜 됨 */ } }
 type Screen = {
   key: string
   tab: typeof menu[number]['id']
@@ -316,7 +318,7 @@ async function refresh(scan?: boolean) {
     const next = scan === undefined ? await load() : await trackLibraryTask(
       scan ? '새 파일·변경 스캔' : '전체 스캔', load, books => books.length,
     )
-    if (request === libraryRequest) { books.value = next; await refreshReading() }
+    if (request === libraryRequest) { books.value = next; await Promise.all([refreshReading(), loadOwned()]) }
   } catch(e) { if (request === libraryRequest) error.value = `라이브러리를 불러오지 못했습니다: ${String(e)}` }
   finally { if (request === libraryRequest) busy.value = false }
 }
@@ -434,7 +436,6 @@ onMounted(() => {
   watch(screen, rememberReader, { immediate: true })
   window.addEventListener('popstate', restoreScreen)
   void refresh()
-  void loadInfoCacheMode()
   void loadReddit().catch(() => {})
   // 탭 표시는 연동 여부만(가벼운 요청). 목록 전체는 TAPS 탭에 들어갈 때 받음
   void vaultSettings().catch(() => {})
@@ -465,13 +466,13 @@ onUnmounted(() => {
       <TapsPane v-if="tab === 'taps' && tapsEnabled" />
       <RedditPane v-if="tab === 'reddit' && redditStatus?.config.enabled" @reading="value => { redditReading = value; emit('reading', value) }" />
       <Transition name="tab-fade">
-        <RemoteSearch v-show="tab === 'search'" :downloaded-ids="downloadedIds" :detail-item="remoteDetail" :reader-detail="screen.readerDetail" @detail="showRemoteDetail" @close-detail="goBack" @library-changed="refresh()" :local-covers="localDownloadCovers" @read="item => openLocal(`hitomi:${item.id}`) || open({ id: String(item.id), title: item.title, pages: item.pages, remote: true })" />
+        <RemoteSearch v-show="tab === 'search'" :downloaded-ids="downloadedIds" :detail-item="remoteDetail" :reader-detail="screen.readerDetail" @detail="showRemoteDetail" @close-detail="goBack" @library-changed="refresh()" :local-covers="localDownloadCovers" @read="item => openLocal(`hitomi:${item.id}`) || (owned.hitomi.includes(item.id) && openLocal(`ehentai:${item.id}`)) || open({ id: String(item.id), title: item.title, pages: item.pages, remote: true })" />
       </Transition>
       <Transition name="tab-fade">
         <ReadingHistory @reading="value => { redditReading = value; emit('reading', value) }" class="reading-history-view" v-if="tab === 'history'" :books="books" @read="open" @local-detail="showDetail" @remote-detail="showRemoteDetail" @ehentai-read="openEhentai" @ehentai-detail="showEhentaiDetail" @toon-read="openToonHistory" @toon-detail="showToonDetail" />
       </Transition>
       <Transition name="tab-fade">
-        <EhentaiSearch v-show="tab === 'ehentai'" :detail-item="ehentaiDetail" :reader-detail="screen.readerDetail" :downloaded-ids="downloadedEhentaiIds" @detail="showEhentaiDetail" @close-detail="goBack" :local-covers="localDownloadCovers" :open-local="(id: number) => openLocal(`ehentai:${id}`)" @read="openEhentai" @library-changed="refresh()" />
+        <EhentaiSearch v-show="tab === 'ehentai'" :detail-item="ehentaiDetail" :reader-detail="screen.readerDetail" :downloaded-ids="downloadedEhentaiIds" @detail="showEhentaiDetail" @close-detail="goBack" :local-covers="localDownloadCovers" :open-local="(id: number) => openLocal(`ehentai:${id}`) || (owned.hitomi.includes(id) && openLocal(`hitomi:${id}`))" @read="openEhentai" @library-changed="refresh()" />
       </Transition>
       <Transition name="tab-fade">
         <div v-show="tab === 'toon'">

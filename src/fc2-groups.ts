@@ -1,7 +1,7 @@
 // FC2 라이브러리 작품 묶음(파일 + 작품 정보 → 품번별 작품) 공용: 라이브러리 목록·작품 상세창·배우 DB 탭(docs/fc2-detail-split-plan.md)
 import { ref, watch } from 'vue'
 import type { Fc2Info } from './code'
-import { ppThumb, titleOf, urlTitleOf } from './code'
+import { hasThumb, workThumb, titleOf, urlTitleOf } from './code'
 import type { Favorite } from './FacetBar.vue'
 
 export type File = { id: number; manual?: boolean; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
@@ -23,7 +23,7 @@ export function buildGroups(files: File[], info: Record<string, Info>): Group[] 
       const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
       const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
       const nc = !!i?.item?.noCode
-      g = { key, code: nc ? null : f.code, site: nc ? null : f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: titleOf(i?.item) || fname(f.path), fromFile: !titleOf(i?.item), urlTitle: !(i?.item?.title || '').trim() && !!urlTitleOf(i?.item), thumb: ppThumb(fc2?.thumb) || ppThumb(i?.thumb) || (meta?.edited?.includes('thumb') && meta.thumb ? ppThumb(meta.thumb) : meta?.thumb || meta?.cover ? `/api/meta/cover/${encodeURIComponent(key)}` : ''), text: '' }
+      g = { key, code: nc ? null : f.code, site: nc ? null : f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: titleOf(i?.item) || fname(f.path), fromFile: !titleOf(i?.item), urlTitle: !(i?.item?.title || '').trim() && !!urlTitleOf(i?.item), thumb: hasThumb({ ...i?.item, fc2, meta, thumb: i?.thumb }) ? workThumb(key) : '', text: '' }
       g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), ...(i?.item?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
       map.set(key, g)
     }

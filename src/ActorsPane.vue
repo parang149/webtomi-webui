@@ -15,32 +15,6 @@ import { facetOf } from './FacetBar.vue'
 import { actorApi, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, tagPresets } from './actors'
 
 const toast = useToast()
-// DB 정리(docs/db-delete-cleanup-plan.md 3): 찾기 → 종류별 개수·목록 → 체크한 것만(경고창 = 이 창), 정리 전 서버가 백업
-type CleanItem = { key?: string; id?: number; code?: string; title?: string; name?: string }
-const clean = ref<{ files: number; works: CleanItem[]; touched: CleanItem[]; actors: CleanItem[] } | null>(null)
-const cleanOpen = ref(false), cleanBusy = ref(false)
-const cleanPick = ref<string[]>(['files', 'works', 'actors'])
-const CLEAN_KINDS = [
-  { k: 'files', label: '사라진 파일 기록', hint: '스캔 때 있었다가 지워진 파일' },
-  { k: 'works', label: '빈 작품', hint: '파일이 하나도 없는 작품 정보' },
-  { k: 'touched', label: '빈 작품(별점·메모·편집 있음)', hint: '직접 손댄 정보도 같이 사라집니다' },
-  { k: 'actors', label: '빈 배우', hint: '파일 있는 작품에 안 나오고 손댄 정보 없는 배우' },
-] as const
-const cleanN = (k: string) => !clean.value ? 0 : k === 'files' ? clean.value.files : (clean.value as any)[k].length
-async function openClean() {
-  cleanOpen.value = true; clean.value = null; cleanPick.value = ['files', 'works', 'actors']
-  const r = await actorApi('/api/db/clean')
-  if (r.ok) clean.value = r.data; else { cleanOpen.value = false }
-}
-async function runClean() {
-  cleanBusy.value = true
-  const r = await actorApi('/api/db/clean', 'POST', { kinds: cleanPick.value.filter(k => cleanN(k)) })
-  cleanBusy.value = false
-  if (!r.ok) { toast.add({ title: r.error || '정리 실패', color: 'error' }); return }
-  cleanOpen.value = false
-  toast.add({ title: `DB 정리 끝 · 파일 기록 ${r.data.files} · 작품 ${r.data.works} · 배우 ${r.data.actors}`, color: 'success' })
-  await loadActors()
-}
 // 새로고침해도 그대로(검색어·위 탭·정렬·열린 배우 상세)
 const q = ref(localStorage.getItem('actor-q') || '')
 const view = ref<'all' | 'warn' | 'fav' | 'hidden'>((['all', 'warn', 'fav', 'hidden'].includes(localStorage.getItem('actor-view') || '') ? localStorage.getItem('actor-view') : 'all') as any)
@@ -222,26 +196,8 @@ async function create() {
         </div>
       </template>
     </UModal>
-    <UModal :open="cleanOpen" title="DB 정리" :ui="{ content: 'sm:max-w-lg' }" @update:open="v => { if (!v && !cleanBusy) cleanOpen = false }">
-      <template #body>
-        <p v-if="!clean" class="text-sm text-muted">찾는 중…</p>
-        <div v-else class="grid gap-3">
-          <p class="text-sm"><UIcon name="i-lucide-triangle-alert" class="text-error align-middle" /> 고른 것을 DB에서 지웁니다. 영상 파일은 그대로이고, 다시 스캔해서 파일이 있으면 다시 생깁니다(별점·메모·태그는 안 돌아옴). 정리 전에 서버가 DB를 백업합니다.</p>
-          <div v-for="c in CLEAN_KINDS" :key="c.k" class="grid gap-1">
-            <UCheckbox :model-value="cleanPick.includes(c.k)" :disabled="!cleanN(c.k)" :label="`${c.label} ${cleanN(c.k).toLocaleString()}`" :description="c.hint" @update:model-value="v => cleanPick = v ? [...cleanPick, c.k] : cleanPick.filter(x => x !== c.k)" />
-            <details v-if="c.k !== 'files' && cleanN(c.k)" class="ms-6 text-xs text-muted"><summary class="cursor-pointer">목록 보기</summary>
-              <div class="max-h-40 overflow-auto">{{ (clean as any)[c.k].slice(0, 300).map((x: CleanItem) => x.name || x.code || x.key).join(', ') }}<template v-if="cleanN(c.k) > 300"> 외 {{ cleanN(c.k) - 300 }}</template></div>
-            </details>
-          </div>
-        </div>
-      </template>
-      <template #footer>
-        <div class="flex justify-end gap-2 w-full"><UButton variant="ghost" color="neutral" :disabled="cleanBusy" @click="cleanOpen = false">취소</UButton><UButton color="error" icon="i-lucide-eraser" :loading="cleanBusy" :disabled="!clean || !cleanPick.some(k => cleanN(k))" @click="runClean">정리</UButton></div>
-      </template>
-    </UModal>
     <div class="flex flex-wrap gap-2 items-center">
       <UButton size="sm" variant="soft" icon="i-lucide-plus" @click="newOpen = true">새 배우</UButton>
-      <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-eraser" @click="openClean">DB 정리</UButton>
       <UButton size="sm" :variant="selecting ? 'solid' : 'soft'" color="neutral" icon="i-lucide-list-checks" @click="selecting = !selecting">{{ selecting ? `${picked.length}명 선택` : '선택' }}</UButton>
       <template v-if="selecting"><UButton size="sm" variant="ghost" color="neutral" @click="picked = list.map(a => a.id)">전체 선택 ({{ list.length }})</UButton></template>
       <template v-if="picked.length"><UButton size="sm" :disabled="picked.length < 2" icon="i-lucide-merge" @click="merge">합치기</UButton><UButton size="sm" variant="ghost" color="neutral" @click="picked = []">해제</UButton></template>
