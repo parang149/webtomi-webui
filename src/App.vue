@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppSelect from './AppSelect.vue'
+import SortSelect from './SortSelect.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CopyValue from './CopyValue.vue'
 import Reader from './Reader.vue'
@@ -237,7 +238,6 @@ async function refreshXml(book: Book) {
     xmlToast.add({ title: error instanceof Error ? error.message : 'XML을 다시 쓰지 못했습니다.', color: 'error', icon: 'i-lucide-circle-alert' })
   } finally { xmlRefreshing.value = false }
 }
-watch(sort, value => { sortDirection.value = value === 'recent' || value === 'download' ? 'desc' : 'asc' })
 // 라이브러리 즐겨찾기 필터(docs/hitomi-favorites-plan.md)
 const libFacet = ref<Filters>(emptyFilters())
 const entryCache = new WeakMap<Book, GalleryEntry>()
@@ -499,7 +499,7 @@ onUnmounted(() => {
       <template v-if="librarySource !== 'reddit' && librarySource !== 'fc2'">
       <label>라이브러리 검색<UInput v-model="filter" type="search" placeholder="제목·ID·작가·태그로 찾기" />
 </label>
-      <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<AppSelect v-model="sort" label="정렬" :options="[{'value': 'title', 'label': '제목순'}, {'value': 'recent', 'label': '읽은 날짜'}, {'value': 'artist', 'label': '작가순'}, {'value': 'download', 'label': '받은 날짜'}]" /></label><label>방향<AppSelect v-model="sortDirection" label="방향" :options="[{'value': 'asc', 'label': '오름차순'}, {'value': 'desc', 'label': '내림차순'}]" /></label><div class="library-view-row"><UButton size="sm" color="neutral" :variant="libSelecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="libSelecting = !libSelecting; libPicked = new Set()">{{ libSelecting ? `${libPicked.size}개 선택` : '선택' }}</UButton><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div></div>
+      <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<SortSelect v-model="sort" v-model:direction="sortDirection" label="정렬" :options="[{ value: 'title', label: '제목순' }, { value: 'recent', label: '읽은 날짜', desc: true }, { value: 'artist', label: '작가순' }, { value: 'download', label: '받은 날짜', desc: true }]" /></label><div class="library-view-row"><UButton size="sm" color="neutral" :variant="libSelecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="libSelecting = !libSelecting; libPicked = new Set()">{{ libSelecting ? `${libPicked.size}개 선택` : '선택' }}</UButton><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div></div>
       <FilterFold v-if="facetOn" class="library-facet" storage-key="library-facet-open" label="작가·태그 필터" :active="facetActive"><GalleryFacetBar v-model="libFacet" :list="facetList" storage-key="library-facet" /></FilterFold>
       <div v-if="libSelecting" class="library-select-bar"><UButton size="sm" variant="soft" color="neutral" @click="libPicked = new Set(visible.map(b => b.id))">전체 선택 ({{ visible.length }})</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!libPicked.size" @click="libPicked = new Set()">해제</UButton></div>
       <p v-if="error || historyError" role="alert">{{ error || historyError }}</p>

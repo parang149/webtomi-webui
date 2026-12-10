@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // 설정 › DB › 배우: 배우 DB 목록·검색·확인 필요·합치기·새 배우
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import SortSelect from './SortSelect.vue'
+import FavSelect from './FavSelect.vue'
 import ActorDetail from './ActorDetail.vue'
 import Fc2Detail from './Fc2Detail.vue'
 import { mergeWorks, toWorks, type Work } from './actor-works'
@@ -12,18 +14,21 @@ import JobProgress, { type JobState } from './JobProgress.vue'
 import { MIN_RATINGS, ratingOk } from './rating-filter'
 import { ppThumb } from './code'
 import { facetOf } from './FacetBar.vue'
-import { actorApi, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, tagPresets } from './actors'
+import { actorApi, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, savePresets, tagPresets } from './actors'
 
 const toast = useToast()
 // 새로고침해도 그대로(검색어·위 탭·정렬·열린 배우 상세)
 const q = ref(localStorage.getItem('actor-q') || '')
 const view = ref<'all' | 'warn' | 'fav' | 'hidden'>((['all', 'warn', 'fav', 'hidden'].includes(localStorage.getItem('actor-view') || '') ? localStorage.getItem('actor-view') : 'all') as any)
 const sort = ref<'works' | 'name' | 'rating' | 'updated'>((['works', 'name', 'rating', 'updated'].includes(localStorage.getItem('actor-sort') || '') ? localStorage.getItem('actor-sort') : 'works') as any)
-watch([q, view, sort], ([a, b, c]) => { localStorage.setItem('actor-q', a); localStorage.setItem('actor-view', b); localStorage.setItem('actor-sort', c) })
+const ACTOR_SORTS = [{ label: '작품 수순', value: 'works', desc: true }, { label: '이름순', value: 'name' }, { label: '별점순', value: 'rating', desc: true }, { label: '최근 수정순', value: 'updated', desc: true }]
+const natural = (v: string) => ACTOR_SORTS.find(s => s.value === v)?.desc ? 'desc' : 'asc'
+const sortDir = ref<'asc' | 'desc'>((['asc', 'desc'].includes(localStorage.getItem('actor-sort-dir') || '') ? localStorage.getItem('actor-sort-dir') : natural(sort.value)) as 'asc' | 'desc')
+watch([q, view, sort, sortDir], ([a, b, c, d]) => { localStorage.setItem('actor-q', a); localStorage.setItem('actor-view', b); localStorage.setItem('actor-sort', c); localStorage.setItem('actor-sort-dir', d) })
 // 필터(여러 개 함께, localStorage actor-filter)
-const F0 = { min: 'all', photo: 'all', src: 'all', fetched: 'all', works: 'all', alias: 'all', kind: 'all' }
+const F0 = { min: 'all', photo: 'all', fetched: 'all', works: 'all', kind: 'all' }
 type F = typeof F0
-const f = ref<F>({ ...F0, ...(() => { try { return JSON.parse(localStorage.getItem('actor-filter') || '{}') } catch { return {} } })() })
+const f = ref<F>({ ...F0, ...(() => { try { const v = JSON.parse(localStorage.getItem('actor-filter') || '{}'); return Object.fromEntries(Object.entries(v).filter(([k, x]) => k in F0 && !(k === 'min' && x === 'rated'))) } catch { return {} } })() })
 watch(f, v => { localStorage.setItem('actor-filter', JSON.stringify(v)) }, { deep: true })
 // 태그 필터(고른 태그를 모두 가진 배우, localStorage actor-tags)
 const tagSel = ref<string[]>((() => { try { const v = JSON.parse(localStorage.getItem('actor-tags') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } })())
@@ -80,20 +85,16 @@ type A = typeof actors.value[number]
 const TESTS: Record<keyof F, (a: A, v: string) => boolean> = {
   min: (a, v) => ratingOk(a.rating, v),
   photo: (a, v) => v === 'all' || (v === 'yes') === a.photo > 0,
-  src: (a, v) => v === 'all' || (v === 'none' ? !a.links.length : a.links.some(l => v === 'metatube' ? l.source.startsWith('metatube') : l.source === v)),
-  fetched: (a, v) => v === 'all' || (v === 'yes') === !!a.info?.fetchedAt,
+  fetched: (a, v) => v === 'all' || (v === 'yes') === (a.links.length > 0 || !!a.info?.fetchedAt),
   works: (a, v) => v === 'all' || (v === '0' ? !count.value.get(a.name) : v === '1' ? !!count.value.get(a.name) : v === 'db' ? !!dbCount.value.get(a.name) && dbCount.value.get(a.name) === count.value.get(a.name) : !!a.works?.missing),
-  alias: (a, v) => v === 'all' || (v === 'yes') === a.names.length > 1,
   kind: (a, v) => v === 'all' || !!kinds.value.get(a.name)?.has(v),
 }
 const passF = (a: A, skip?: keyof F) => (Object.keys(TESTS) as (keyof F)[]).every(k => k === skip || TESTS[k](a, f.value[k]))
 const OPTS: { key: keyof F; label: string; items: { value: string; label: string }[] }[] = [
   { key: 'min', label: '최저 별점', items: MIN_RATINGS },
   { key: 'photo', label: '사진', items: [{ value: 'all', label: '사진 전체' }, { value: 'yes', label: '사진 있음' }, { value: 'no', label: '사진 없음' }] },
-  { key: 'src', label: '정보 출처', items: [{ value: 'all', label: '출처 전체' }, { value: 'fc2db', label: 'FC2DB 번호' }, { value: 'paipancon', label: 'paipancon 번호' }, { value: 'metatube', label: 'MetaTube 연결' }, { value: 'none', label: '번호 없음' }] },
-  { key: 'fetched', label: '정보 가져옴', items: [{ value: 'all', label: '가져옴 전체' }, { value: 'yes', label: '가져옴' }, { value: 'no', label: '아직 안 가져옴' }] },
+  { key: 'fetched', label: 'DB', items: [{ value: 'all', label: 'DB 전체' }, { value: 'yes', label: 'DB 있음' }, { value: 'no', label: 'DB 없음' }] },
   { key: 'works', label: '작품', items: [{ value: 'all', label: '작품 전체' }, { value: '0', label: '작품 0개' }, { value: '1', label: '1개 이상' }, { value: 'db', label: 'DB에만 있음' }, { value: 'missing', label: '없는 FC2DB 작품 있음' }] },
-  { key: 'alias', label: '예명', items: [{ value: 'all', label: '예명 전체' }, { value: 'yes', label: '예명 있음' }, { value: 'no', label: '이름 하나뿐' }] },
   { key: 'kind', label: '작품 종류', items: [{ value: 'all', label: '종류 전체' }, { value: 'fc2', label: 'FC2 작품' }, { value: 'other', label: 'FC2 아닌 작품' }] },
 ]
 const isWarn = (a: typeof actors.value[number]) => a.warn && !a.ok && !a.ignored && !a.members?.length
@@ -103,14 +104,20 @@ const base = computed(() => {
   return actors.value.filter(a => (view.value === 'warn' ? isWarn(a) : view.value === 'fav' ? a.fav : view.value === 'hidden' ? a.ignored || !!a.members?.length : !a.ignored)
     && (!k || a.names.some(n => actorKey(n).includes(k))) && tagSel.value.every(t => hasT(a, t)))
 })
-const tagItems = computed(() => actorTagCounts.value.map(t => ({ value: t.name, label: `${t.name} (${base.value.filter(a => hasT(a, t.name)).length})` })))
+const tagItems = computed(() => actorTagCounts.value.map(t => ({ value: t.name, label: t.name, suffix: base.value.filter(a => hasT(a, t.name)).length.toLocaleString() })))
+// 태그 즐겨찾기 = 자주 쓰는 태그(서버 tag_presets)
+const tagFavs = computed(() => tagPresets.value.map(name => ({ kind: 'tag', name })))
+const hasSel = (t: string) => tagSel.value.some(x => x.toLowerCase() === t.toLowerCase())
+const isPreset = (t: string) => tagPresets.value.some(x => x.toLowerCase() === t.toLowerCase())
+const setPreset = (t: string, on: boolean) => savePresets(on ? [...tagPresets.value, t] : tagPresets.value.filter(x => x.toLowerCase() !== t.toLowerCase()))
 const optItems = computed(() => OPTS.map(o => {
   const pool = base.value.filter(a => passF(a, o.key))
   return { ...o, items: o.items.map(i => ({ value: i.value, label: i.value === 'all' ? i.label : `${i.label} (${pool.filter(a => TESTS[o.key](a, i.value)).length})` })) }
 }))
 const list = computed(() => {
   const l = base.value.filter(a => passF(a))
-  return l.sort(sort.value === 'name' ? (x, y) => x.name.localeCompare(y.name) : sort.value === 'rating' ? (x, y) => (y.rating || 0) - (x.rating || 0) : sort.value === 'updated' ? (x, y) => (y.updatedAt || 0) - (x.updatedAt || 0) : (x, y) => (count.value.get(y.name) || 0) - (count.value.get(x.name) || 0))
+  const o = l.sort(sort.value === 'name' ? (x, y) => x.name.localeCompare(y.name) : sort.value === 'rating' ? (x, y) => (y.rating || 0) - (x.rating || 0) : sort.value === 'updated' ? (x, y) => (y.updatedAt || 0) - (x.updatedAt || 0) : (x, y) => (count.value.get(y.name) || 0) - (count.value.get(x.name) || 0))
+  return sortDir.value === natural(sort.value) ? o : o.reverse()
 })
 // 정보 한 번에 가져오기(서버 작업)
 const job = ref<JobState | null>(null)
@@ -166,19 +173,28 @@ async function create() {
     <h2 class="text-lg font-bold">배우</h2>
     <p class="text-sm text-muted">출연자 이름마다 배우가 자동으로 생깁니다. 같은 사람은 합치면 다른 이름이 예명으로 들어가고, 라이브러리 필터·상세에서 한 사람으로 보입니다.</p>
     <UTabs v-model="view" :content="false" size="sm" :items="[{ label: `전체 ${actors.filter(a => !a.ignored).length}`, value: 'all' }, { label: `확인 필요 ${warnN}`, value: 'warn' }, { label: '즐겨찾기', value: 'fav' }, { label: '숨김·묶음', value: 'hidden' }]" />
-    <div class="flex flex-wrap gap-2">
-      <UInput v-model="q" icon="i-lucide-search" placeholder="이름·예명 검색" class="flex-1 min-w-48" />
-      <USelect v-model="sort" :items="[{ label: '작품 수순', value: 'works' }, { label: '이름순', value: 'name' }, { label: '별점순', value: 'rating' }, { label: '최근 수정순', value: 'updated' }]" class="w-32" />
+    <div class="flex flex-wrap gap-2 items-center">
+      <UInput v-model="q" icon="i-lucide-search" placeholder="이름·예명 검색" class="w-[22rem] max-w-full" />
       <ViewToggle v-model="layout" label="배우 보기 방식" />
     </div>
     <FilterFold storage-key="actor-filter-open" :active="activeN">
-      <div class="flex flex-wrap gap-2">
-        <UButton v-if="activeN" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" @click="f = { ...F0 }; tagSel = []">필터 모두 해제</UButton>
-        <USelectMenu v-model="tagSel" :items="tagItems" value-key="value" multiple placeholder="태그" aria-label="태그" class="w-44" />
-        <USelect v-for="o in optItems" :key="o.key" v-model="f[o.key]" :items="o.items" :aria-label="o.label" class="w-44" />
+      <UButton v-if="activeN" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" class="justify-self-start" @click="f = { ...F0 }; tagSel = []">필터 모두 해제</UButton>
+      <div class="filter-grid">
+        <div class="filter-col">
+          <USelectMenu v-model="tagSel" :items="tagItems" value-key="value" multiple placeholder="태그" aria-label="태그 필터" class="w-full">
+            <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+            <template #default>{{ tagSel.length ? `태그 ${tagSel.length}개` : '태그' }}</template>
+          </USelectMenu>
+          <FavSelect block :kinds="[{ key: 'tag', label: '태그' }]" :favs="tagFavs" :on="t => hasSel(t.name)" @toggle="t => togT(t.name)" @remove="t => setPreset(t.name, false)" />
+        </div>
+        <SortSelect v-model="sort" v-model:direction="sortDir" :options="ACTOR_SORTS" label="정렬" />
+        <USelect v-for="o in optItems" :key="o.key" v-model="f[o.key]" :items="o.items" :aria-label="o.label" />
       </div>
-      <div v-if="tagPresets.length || tagSel.length" class="flex flex-wrap gap-1 items-center mt-2"><span class="text-xs text-muted">태그</span>
-        <UButton v-for="t in [...new Set([...tagPresets, ...tagSel])]" :key="t" size="xs" :variant="tagSel.some(x => x.toLowerCase() === t.toLowerCase()) ? 'solid' : 'outline'" :color="tagSel.some(x => x.toLowerCase() === t.toLowerCase()) ? 'primary' : 'neutral'" @click="togT(t)">{{ t }}</UButton>
+      <div v-if="tagSel.length" class="flex flex-wrap gap-1" aria-label="적용된 필터">
+        <span v-for="t in tagSel" :key="t" class="inline-flex items-center">
+          <UButton size="xs" icon="i-lucide-x" title="태그 빼기" @click="togT(t)">태그: {{ t }}</UButton>
+          <button v-if="!isPreset(t)" type="button" class="px-1 text-[#f43f5e] cursor-pointer" :aria-label="`${t} 즐겨찾기`" title="즐겨찾기" @click="setPreset(t, true)">♡</button>
+        </span>
       </div>
     </FilterFold>
     <div class="flex flex-wrap gap-2 items-center">

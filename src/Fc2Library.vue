@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import JobProgress, { type JobState } from './JobProgress.vue'
+import SortSelect from './SortSelect.vue'
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ViewToggle from './ViewToggle.vue'
@@ -7,7 +8,7 @@ import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
 import ActorDetail from './ActorDetail.vue'
 import Fc2Detail from './Fc2Detail.vue'
-import { buildGroups, copyText, fetchLib, refetchOne, shownTitle, titleCode, type File, type Group, type Info, type LibData } from './fc2-groups'
+import { buildGroups, copyText, fetchLib, refetchOne, shownTitle, type File, type Group, type Info, type LibData } from './fc2-groups'
 import { fc2DbMode } from './fc2-db-mode'
 import { actorById, loadActors } from './actors'
 import FacetBar, { emptyFacet, facetOf, facetOk, favHit, type Facet, type Favorite } from './FacetBar.vue'
@@ -32,7 +33,7 @@ const error = ref('')
 const FP = props.dbOnly ? 'fc2db-' : 'fc2-'
 const q = ref(localStorage.getItem(FP + 'q') || '')
 const root = ref(localStorage.getItem(FP + 'root') || 'all')
-const kind = ref<string>(localStorage.getItem(FP + 'kind') || 'all')
+const kind = ref<string>(['fc2hub', 'pp', 'pphide', 'fav'].includes(localStorage.getItem(FP + 'kind') || '') ? 'all' : localStorage.getItem(FP + 'kind') || 'all')
 // 페이지 방식(docs/fc2-paging-plan.md): 보던 페이지 기억, 필터·정렬이 바뀌면 1페이지
 const PKEY = props.dbOnly ? 'fc2db-page' : 'fc2-page'
 const pageSize = ref([24, 48, 96].includes(Number(localStorage.getItem('fc2-page-size'))) ? Number(localStorage.getItem('fc2-page-size')) : 48)
@@ -248,8 +249,7 @@ const counts = computed(() => ({ all: groups.value.length, fav: groups.value.fil
   ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
 const kinds = computed(() => [
   { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'fc2hub', label: 'FC2HUB에서 받음', n: counts.value.fc2hub }, { value: 'pp', label: 'paipancon에서 받음', n: counts.value.pp }, { value: 'pphide', label: 'paipancon 출연자 가려짐', n: counts.value.pphide },
-  { value: 'fav', label: '♥ 즐겨찾기 포함', n: counts.value.fav },
+  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo },
   { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
 ].map(k => ({ value: k.value, label: k.label, suffix: k.n.toLocaleString() })))
@@ -261,20 +261,22 @@ watch([q, root, kind, site], ([a, b, c, d]) => { localStorage.setItem(FP + 'q', 
 const sites = computed(() => [{ value: 'all', label: '전체 사이트' }, ...[...new Set(groups.value.map(g => g.site).filter(Boolean) as string[])].map(s => ({ value: s, label: `${SITE_LABEL[s] || s} ${groups.value.filter(g => g.site === s).length}` }))])
 const cardTags = (g: Group) => fcOf(g).tags
 const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2', g.info?.item?.tags)
-const SORTS = [{ value: 'mtime', label: '받은 날짜순' }, { value: 'date', label: '판매일순' }, { value: 'code', label: '품번순' }, { value: 'title', label: '제목순' }, { value: 'rating', label: '별점순' }, { value: 'watched', label: '본 횟수순' }, { value: 'last', label: '최근 본 순' }]
+const SORTS = [{ value: 'mtime', label: '받은 날짜순', desc: true }, { value: 'date', label: '판매일순', desc: true }, { value: 'code', label: '품번순' }, { value: 'updated', label: '최근 수정순', desc: true }, { value: 'rating', label: '별점순', desc: true }, { value: 'watched', label: '본 횟수순', desc: true }, { value: 'last', label: '최근 본 순', desc: true }]
 const sort = ref(SORTS.some(s => s.value === localStorage.getItem('fc2-sort')) ? localStorage.getItem('fc2-sort')! : 'mtime')
-watch(sort, v => { localStorage.setItem('fc2-sort', v) })
+const natural = (v: string) => SORTS.find(s => s.value === v)?.desc ? 'desc' : 'asc'
+const sortDir = ref<'asc' | 'desc'>((['asc', 'desc'].includes(localStorage.getItem('fc2-sort-dir') || '') ? localStorage.getItem('fc2-sort-dir') : natural(sort.value)) as 'asc' | 'desc')
+watch([sort, sortDir], ([v, d]) => { localStorage.setItem('fc2-sort', v); localStorage.setItem('fc2-sort-dir', d) })
 const saleDay = (g: Group) => String((g.info?.fc2 && !g.info.fc2.hold && (g.info.fc2 as any).date) || (g.info?.meta && !g.info.meta.missing && g.info.meta.date) || '').replace(/\//g, '-')
 const byText = (a: string, b: string) => !a ? (b ? 1 : 0) : !b ? -1 : a.localeCompare(b, 'ja', { numeric: true })
 const SORT_FN: Record<string, (a: Group, b: Group) => number> = {
   date: (a, b) => { const x = saleDay(a), y = saleDay(b); return (!x !== !y ? (x ? -1 : 1) : y.localeCompare(x)) || b.mtime - a.mtime },
   code: (a, b) => byText(a.code || '', b.code || ''),
-  title: (a, b) => byText(a.title, b.title),
+  updated: (a, b) => (b.info?.item?.updatedAt || 0) - (a.info?.item?.updatedAt || 0) || b.mtime - a.mtime,
   rating: (a, b) => (ratingOf(b) ?? -1) - (ratingOf(a) ?? -1) || b.mtime - a.mtime,
   watched: (a, b) => (watch_.value[b.key]?.count || 0) - (watch_.value[a.key]?.count || 0) || b.mtime - a.mtime,
   last: (a, b) => (watch_.value[b.key]?.last || 0) - (watch_.value[a.key]?.last || 0) || b.mtime - a.mtime,
 }
-const visible = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value) && ratingOk(ratingOf(g), minRating.value)); return SORT_FN[sort.value] ? [...r].sort(SORT_FN[sort.value]) : r })
+const visible = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value) && ratingOk(ratingOf(g), minRating.value)); const o = SORT_FN[sort.value] ? [...r].sort(SORT_FN[sort.value]) : [...r]; return sortDir.value === natural(sort.value) ? o : o.reverse() })
 const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
@@ -288,7 +290,7 @@ watch(minRating, v => { localStorage.setItem('fc2-min-rating', v) })
 const pageCount = computed(() => Math.max(1, Math.ceil(visible.value.length / pageSize.value)))
 const pageItems = computed(() => visible.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const savePage = () => localStorage.setItem(PKEY, JSON.stringify({ page: page.value, sig: pageSig }))
-const sig = computed(() => JSON.stringify([q.value, root.value, site.value, kind.value, facet.value, sort.value, minRating.value, pageSize.value]))
+const sig = computed(() => JSON.stringify([q.value, root.value, site.value, kind.value, facet.value, sort.value, sortDir.value, minRating.value, pageSize.value]))
 watch(sig, n => { if (n !== pageSig) { if (pageSig) page.value = 1; pageSig = n; savePage() } }, { immediate: true })
 watch(pageCount, n => { if (groups.value.length && page.value > n) page.value = n })
 watch(pageSize, v => localStorage.setItem('fc2-page-size', String(v)))
@@ -323,19 +325,18 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
     </div>
     <JobProgress v-if="metaJob && metaShown" :job="metaJob" title="작품 정보 가져오기" @stop="metaToggle" @close="metaShown = false" @open="openCode" />
     <FilterFold storage-key="fc2-filter-open" :active="activeFilters">
-      <div class="fc2-bar">
-        <UButton v-if="activeFilters || q" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" @click="resetFilters">필터 모두 해제</UButton>
-        <USelect v-model="root" :items="roots" class="w-36" aria-label="폴더" />
-        <USelect v-if="sites.length > 2" v-model="site" :items="sites" class="w-40" aria-label="사이트" />
-        <USelect v-model="sort" :items="SORTS" class="w-36" aria-label="정렬" />
-        <USelect v-model="minRating" :items="minRatingItems" class="w-36" aria-label="최저 별점">
+      <UButton v-if="activeFilters || q" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" class="justify-self-start" @click="resetFilters">필터 모두 해제</UButton>
+      <div class="filter-grid">
+        <USelect v-model="root" :items="roots" aria-label="폴더" />
+        <USelect v-model="site" :items="sites" :disabled="sites.length <= 2" aria-label="사이트" />
+        <SortSelect v-model="sort" v-model:direction="sortDir" :options="SORTS" label="정렬" />
+        <USelect v-model="minRating" :items="minRatingItems" aria-label="최저 별점">
           <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
-        <USelect v-model="kind" :items="kinds" class="w-40" aria-label="종류">
+        <USelect v-model="kind" :items="kinds" aria-label="종류">
           <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
       </div>
-      <USwitch v-model="titleCode" size="sm" label="제목 앞 품번" />
       <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
     <div class="fc2-bar">

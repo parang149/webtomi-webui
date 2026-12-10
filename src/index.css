@@ -1,2 +1,8 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
+
+/* 필터 칸: 같은 폭 칸으로 세로줄 맞춤(좁은 화면은 두 칸) */
+.filter-grid{display:grid;grid-template-columns:repeat(auto-fill,9.5rem);gap:8px;align-items:start}
+.filter-grid>*{width:100%;min-width:0}
+.filter-col{display:grid;gap:6px;min-width:0}
+@media (max-width:639px){.filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -17,7 +17,3 @@ export function notify(category: Notice['category'], message: string, failed = f
   notificationHistory.value = [notice, ...notificationHistory.value].slice(0, 100)
   activeToasts.value = [...activeToasts.value.slice(-3), notice]
 }
-
-export function dismissToast(id: number) {
-  activeToasts.value = activeToasts.value.filter(notice => notice.id !== id)
-}

@@ -6,11 +6,6 @@ export const organizeJob = ref<{ total: number; running: boolean; result?: Resul
 type JobRecord = { id: number; trial: boolean; status: 'completed' | 'cancelled' | 'failed'; result?: Result; error?: string }
 export const organizeHistory = ref<JobRecord[]>([])
 
-export function clearFinishedOrganizeJobs() {
-  organizeHistory.value = organizeHistory.value.filter(job => job.status === 'failed')
-  libraryTasks.value = libraryTasks.value.filter(job => job.status !== 'completed')
-}
-
 export async function startOrganize(token: string, trial: boolean, total: number) {
   if (organizeJob.value?.running) return
   organizeJob.value = { total, running: true }

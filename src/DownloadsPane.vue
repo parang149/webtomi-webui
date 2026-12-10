@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppSelect from './AppSelect.vue'
+import SortSelect from './SortSelect.vue'
 import { nextTick, computed, onMounted, onUnmounted, ref } from 'vue'
 import { ehentaiCover } from './ehentai-cover'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
@@ -16,6 +17,7 @@ const error = ref('')
 const pending = ref(false)
 const hasFinishedJobs = computed(() => jobs.value.some(job => job.status === 'completed' || job.status === 'cancelled'))
 const filter = ref('all')
+const jobSort = ref('order')
 const sortDirection = ref<'asc' | 'desc'>('asc')
 const source = ref<'all' | 'hitomi' | 'ehentai' | 'toon'>('all')
 const sourceJobs = computed(() => jobs.value.filter(job => source.value === 'all' || source.value === (job.source === 'wolf' ? 'toon' : job.source ?? 'hitomi')))
@@ -157,7 +159,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
     <SourceTabs v-model="source" label="다운로드 출처" />
     <div class="job-filters">
       <label>작업 필터<AppSelect v-model="filter" label="작업 필터" :options="[{'value': 'all', 'label': `전체 (${sourceJobs.length})`}, {'value': 'active', 'label': `진행 중 (${filterCount('active')})`}, {'value': 'queued', 'label': `대기 중 (${filterCount('queued')})`}, {'value': 'stopped', 'label': `일시정지·중단·실패 (${filterCount('stopped')})`}, {'value': 'completed', 'label': `완료 (${filterCount('completed')})`}]" /></label>
-      <label>정렬 방향<AppSelect v-model="sortDirection" label="정렬 방향" :options="[{'value': 'asc', 'label': '오름차순'}, {'value': 'desc', 'label': '내림차순'}]" /></label>
+      <label>정렬<SortSelect v-model="jobSort" v-model:direction="sortDirection" label="정렬" :options="[{ value: 'order', label: '등록 순' }]" /></label>
       <UButton variant="outline" color="neutral" type="button" :disabled="pending || !hasFinishedJobs" @click="clearFinished">완료·취소 작업 제거</UButton>
       <UButton variant="outline" color="neutral" type="button" icon="i-lucide-pause" :disabled="pending || !pausable.length" @click="controlAll('pause')">모두 일시정지</UButton>
       <UButton variant="outline" color="error" type="button" icon="i-lucide-x" :disabled="pending || !cancellable.length" @click="confirmCancel = true">모두 취소</UButton>

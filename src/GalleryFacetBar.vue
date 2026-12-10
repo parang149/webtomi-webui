@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// 라이브러리 Hitomi·E-Hentai 필터(작가·그룹·원작·캐릭터·태그, 고른 것 모두 가진 것)와 즐겨찾기 칩. FC2 FacetBar와 같은 모양.
+// 라이브러리 Hitomi·E-Hentai 필터(작가·그룹·원작·캐릭터·태그, 고른 것 모두 가진 것), 즐겨찾기 드롭다운, 적용된 필터 칩. FC2 FacetBar와 같은 모양.
 import { computed, watch } from 'vue'
+import FavSelect from './FavSelect.vue'
 import { emptyFilters, type Filters } from './search-filters'
 import { FAV_LABEL, favHits, galleryFavs, isGalleryFav, setGalleryFav, type GalleryEntry, type GalleryFav } from './gallery-fav'
 const props = defineProps<{ list: GalleryEntry[]; storageKey: string }>()
@@ -21,39 +22,30 @@ const items = computed(() => Object.fromEntries(KEYS.map(k => {
   for (const v of sel.value[k]) if (!map.has(v)) list.unshift({ label: v, value: v, suffix: '0' })
   return [k, list]
 })) as Record<keyof Filters, { label: string; value: string; suffix: string }[]>)
-const top = computed(() => items.value.tag.slice(0, 15))
 const any = computed(() => KEYS.some(k => sel.value[k].length))
 const toggle = (k: keyof Filters, v: string) => { const s = sel.value[k]; sel.value = { ...sel.value, [k]: s.includes(v) ? s.filter(x => x !== v) : [...s, v] } }
-const picked = computed(() => KEYS.flatMap(k => sel.value[k].filter(v => k !== 'tag' || !top.value.some(t => t.value === v)).map(v => [k, v] as const)))
-// 업로더는 라이브러리 필터 칸이 없어 칩만(누르면 개수만 보임)
+const picked = computed(() => KEYS.flatMap(k => sel.value[k].map(v => [k, v] as const)))
 const favs = computed(() => galleryFavs.value.filter(f => f.kind !== 'uploader'))
-const favOn = (f: GalleryFav) => f.kind !== 'uploader' && sel.value[f.kind].includes(f.name)
-const favCount = (f: GalleryFav) => props.list.filter(e => favHits(e, f)).length
+const favOn = (f: { kind: string; name: string }) => f.kind !== 'uploader' && sel.value[f.kind as keyof Filters].includes(f.name)
+const favCount = (f: { kind: string; name: string }) => props.list.filter(e => favHits(e, f as GalleryFav)).length
 </script>
 
 <template>
   <div class="facet-bar">
-    <div class="facet-selects">
-      <USelectMenu v-for="k in KEYS" :key="k" v-model="sel[k]" :items="items[k]" value-key="value" multiple :placeholder="FAV_LABEL[k]" :class="k === 'tag' ? 'w-44' : 'w-36'" :aria-label="`${FAV_LABEL[k]} 필터`">
-        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
-        <template #default>{{ sel[k].length ? `${FAV_LABEL[k]} ${sel[k].length}개` : FAV_LABEL[k] }}</template>
-      </USelectMenu>
-      <UButton v-if="any" size="sm" variant="ghost" color="neutral" icon="i-lucide-x" @click="sel = emptyFilters()">필터 해제</UButton>
+    <div class="filter-grid">
+      <div v-for="k in KEYS" :key="k" class="filter-col">
+        <USelectMenu v-model="sel[k]" :items="items[k]" value-key="value" multiple :placeholder="FAV_LABEL[k]" class="w-full" :aria-label="`${FAV_LABEL[k]} 필터`">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+          <template #default>{{ sel[k].length ? `${FAV_LABEL[k]} ${sel[k].length}개` : FAV_LABEL[k] }}</template>
+        </USelectMenu>
+        <FavSelect block :kinds="[{ key: k, label: FAV_LABEL[k] }]" :favs="favs" :on="favOn" :count="favCount" @toggle="f => toggle(f.kind as keyof Filters, f.name)" @remove="f => setGalleryFav(f.kind as GalleryFav['kind'], f.name, false)" />
+      </div>
+      <UButton v-if="any" size="sm" variant="ghost" color="neutral" icon="i-lucide-x" class="justify-self-start" @click="sel = emptyFilters()">필터 해제</UButton>
     </div>
-    <div v-if="favs.length" class="facet-chips" aria-label="즐겨찾기">
-      <span v-for="f in favs" :key="f.kind + f.name" class="chip-pair">
-        <UButton size="xs" :variant="favOn(f) ? 'solid' : 'soft'" :color="favOn(f) ? 'primary' : 'error'" :title="FAV_LABEL[f.kind]" @click="f.kind !== 'uploader' && toggle(f.kind, f.name)">♥ {{ f.name }} <span class="opacity-70 tabular-nums">{{ favCount(f) }}</span></UButton>
-        <button type="button" class="chip-heart" :aria-label="`${f.name} 즐겨찾기 해제`" title="즐겨찾기 해제" @click="setGalleryFav(f.kind, f.name, false)">×</button>
-      </span>
-    </div>
-    <div v-if="top.length || any" class="facet-chips">
+    <div v-if="any" class="facet-chips" aria-label="적용된 필터">
       <span v-for="[k, v] in picked" :key="'s' + k + v" class="chip-pair">
-        <UButton size="xs" icon="i-lucide-x" :title="FAV_LABEL[k]" @click="toggle(k, v)">{{ v }}</UButton>
+        <UButton size="xs" icon="i-lucide-x" :title="`${FAV_LABEL[k]} 빼기`" @click="toggle(k, v)">{{ FAV_LABEL[k] }}: {{ v }}</UButton>
         <button v-if="!isGalleryFav(k, v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="setGalleryFav(k, v, true)">♡</button>
-      </span>
-      <span v-for="t in top" :key="t.value" class="chip-pair">
-        <UButton size="xs" :variant="sel.tag.includes(t.value) ? 'solid' : 'soft'" :color="sel.tag.includes(t.value) ? 'primary' : 'neutral'" @click="toggle('tag', t.value)">{{ t.label }} <span class="opacity-70 tabular-nums">{{ t.suffix }}</span></UButton>
-        <button v-if="sel.tag.includes(t.value) && !isGalleryFav('tag', t.value)" type="button" class="chip-heart" :aria-label="`${t.value} 즐겨찾기`" title="즐겨찾기" @click="setGalleryFav('tag', t.value, true)">♡</button>
       </span>
     </div>
   </div>

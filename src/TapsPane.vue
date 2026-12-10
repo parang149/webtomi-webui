@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import SortSelect from './SortSelect.vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
 import { codeFields, titleOf, urlTitleOf, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText, ppThumb } from './code'
 import ItemEditor from './ItemEditor.vue'
@@ -13,7 +14,7 @@ import FacetBar, { emptyFacet, facetOf, facetOk, type Facet } from './FacetBar.v
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
-const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }, { label: '별점순', value: 'rating' }]
+const SORTS = [{ label: '최신순', value: 'newest', desc: true }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent', desc: true }, { label: '별점순', value: 'rating', desc: true }]
 const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
 const items = ref<VaultItem[]>([])
@@ -29,7 +30,9 @@ const error = ref('')
 const saving = ref(new Set<string>())
 const gridView = ref(localStorage.getItem('taps-layout') === 'grid')
 watch(gridView, v => localStorage.setItem('taps-layout', v ? 'grid' : 'list'))
-watch(sort, v => localStorage.setItem('taps-sort', v))
+const natural = (v: string) => SORTS.find(s => s.value === v)?.desc ? 'desc' : 'asc'
+const sortDir = ref<'asc' | 'desc'>((['asc', 'desc'].includes(localStorage.getItem('taps-sort-dir') || '') ? localStorage.getItem('taps-sort-dir') : natural(sort.value)) as 'asc' | 'desc')
+watch([sort, sortDir], ([v, d]) => { localStorage.setItem('taps-sort', v); localStorage.setItem('taps-sort-dir', d) })
 
 const domain = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 const isSupjav = (i: VaultItem) => i.url.startsWith('https://supjav.com/') || !!(i as any).supjav?.id
@@ -94,7 +97,8 @@ const visible = computed(() => {
     recent: (a, b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0),
     rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || newestCompare(a, b),
   }
-  return list.sort((a, b) => (by[sort.value] || by.newest)(a, b) || b.id.localeCompare(a.id))
+  const o = list.sort((a, b) => (by[sort.value] || by.newest)(a, b) || b.id.localeCompare(a.id))
+  return sortDir.value === natural(sort.value) ? o : o.reverse()
 })
 const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / PER_PAGE)))
 const shown = computed(() => visible.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE))
@@ -245,7 +249,7 @@ onBeforeUnmount(() => events?.close())
         <USelect v-model="minRating" size="md" :items="minRatingItems" class="w-32" aria-label="최저 별점">
           <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
-        <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
+        <SortSelect v-model="sort" v-model:direction="sortDir" size="md" :options="SORTS" class="w-32" label="정렬" />
       </div>
       <FacetBar v-model="facet" :list="facetList" storage-key="taps-facet" />
     </FilterFold>

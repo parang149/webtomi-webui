@@ -30,6 +30,7 @@ export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false, tags?: str
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import FavSelect from './FavSelect.vue'
 const props = defineProps<{ list: FacetEntry[]; storageKey: string; favorites?: Favorite[] }>()
 // 즐겨찾기 칩: 누르면 그 조건을 필터에 넣고 빼기
 const favOn = (f: Favorite) => sel.value[FAV_KEY[f.kind]].includes(f.name)
@@ -41,7 +42,9 @@ const favCount = (f: Favorite) => props.list.filter(e => favHit(e, f)).length
 // 필터로 고른 이름 옆 ♡ → 즐겨찾기(이미 즐겨찾기면 안 보임)
 const emit = defineEmits<{ fav: [kind: Favorite['kind'], name: string, on: boolean] }>()
 const isFav = (kind: Favorite['kind'], name: string) => !!props.favorites?.some(f => f.kind === kind && f.name === name)
-const picked = computed(() => [...sel.value.labels.map(n => ['label', n] as const), ...sel.value.sellers.map(n => ['seller', n] as const), ...sel.value.actors.map(n => ['actor', n] as const)])
+const KIND_LABEL = { tag: '태그', actor: '출연자', seller: '판매자', label: '레이블' } as const
+const picked = computed(() => (['tag', 'actor', 'seller', 'label'] as const).flatMap(k => sel.value[FAV_KEY[k]].map(n => [k, n] as const)))
+const unpick = (k: Favorite['kind'], v: string) => { const key = FAV_KEY[k]; sel.value = { ...sel.value, [key]: sel.value[key].filter(x => x !== v) } }
 const sel = defineModel<Facet>({ required: true })
 
 // 저장된 선택 불러오기·저장
@@ -68,50 +71,46 @@ const tagItems = computed(() => items('tags'))
 const sellerItems = computed(() => items('sellers'))
 const actorItems = computed(() => items('actors'))
 const labelItems = computed(() => items('labels'))
-const top = computed(() => tagItems.value.slice(0, 15))
 const any = computed(() => sel.value.tags.length + sel.value.sellers.length + sel.value.actors.length + sel.value.labels.length > 0)
-const toggle = (t: string) => { const s = sel.value.tags; sel.value = { ...sel.value, tags: s.includes(t) ? s.filter(x => x !== t) : [...s, t] } }
 </script>
 
 <template>
   <div class="facet-bar">
-    <div class="facet-selects">
-      <USelectMenu v-model="sel.tags" :items="tagItems" value-key="value" multiple placeholder="태그" class="w-44" aria-label="태그 필터">
-        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
-        <template #default>{{ sel.tags.length ? `태그 ${sel.tags.length}개` : '태그' }}</template>
-      </USelectMenu>
-      <USelectMenu v-model="sel.actors" :items="actorItems" value-key="value" multiple placeholder="출연자" class="w-40" aria-label="출연자 필터">
-        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
-        <template #default>{{ sel.actors.length ? `출연자 ${sel.actors.length}명` : '출연자' }}</template>
-      </USelectMenu>
-      <USelectMenu v-if="labelItems.length" v-model="sel.labels" :items="labelItems" value-key="value" multiple placeholder="레이블" class="w-40" aria-label="레이블 필터">
-        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
-        <template #default>{{ sel.labels.length ? `레이블 ${sel.labels.length}개` : '레이블' }}</template>
-      </USelectMenu>
-      <USelectMenu v-model="sel.sellers" :items="sellerItems" value-key="value" multiple placeholder="판매자" class="w-40" aria-label="판매자 필터">
-        <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
-        <template #default>{{ sel.sellers.length ? `판매자 ${sel.sellers.length}명` : '판매자' }}</template>
-      </USelectMenu>
-      <UButton v-if="any" size="sm" variant="ghost" color="neutral" icon="i-lucide-x" @click="sel = emptyFacet()">필터 해제</UButton>
+    <div class="filter-grid">
+      <div class="filter-col">
+        <USelectMenu v-model="sel.tags" :items="tagItems" value-key="value" multiple placeholder="태그" class="w-full" aria-label="태그 필터">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+          <template #default>{{ sel.tags.length ? `태그 ${sel.tags.length}개` : '태그' }}</template>
+        </USelectMenu>
+        <FavSelect block :kinds="[{ key: 'tag', label: '태그' }]" :favs="favorites ?? []" :on="f => favOn(f as Favorite)" :count="f => favCount(f as Favorite)" @toggle="f => favToggle(f as Favorite)" @remove="f => emit('fav', f.kind as Favorite['kind'], f.name, false)" />
+      </div>
+      <div class="filter-col">
+        <USelectMenu v-model="sel.actors" :items="actorItems" value-key="value" multiple placeholder="출연자" class="w-full" aria-label="출연자 필터">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+          <template #default>{{ sel.actors.length ? `출연자 ${sel.actors.length}명` : '출연자' }}</template>
+        </USelectMenu>
+        <FavSelect block :kinds="[{ key: 'actor', label: '출연자' }]" :favs="favorites ?? []" :on="f => favOn(f as Favorite)" :count="f => favCount(f as Favorite)" @toggle="f => favToggle(f as Favorite)" @remove="f => emit('fav', f.kind as Favorite['kind'], f.name, false)" />
+      </div>
+      <div class="filter-col">
+        <USelectMenu v-model="sel.labels" :items="labelItems" value-key="value" multiple placeholder="레이블" class="w-full" aria-label="레이블 필터">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+          <template #default>{{ sel.labels.length ? `레이블 ${sel.labels.length}개` : '레이블' }}</template>
+        </USelectMenu>
+        <FavSelect block :kinds="[{ key: 'label', label: '레이블' }]" :favs="favorites ?? []" :on="f => favOn(f as Favorite)" :count="f => favCount(f as Favorite)" @toggle="f => favToggle(f as Favorite)" @remove="f => emit('fav', f.kind as Favorite['kind'], f.name, false)" />
+      </div>
+      <div class="filter-col">
+        <USelectMenu v-model="sel.sellers" :items="sellerItems" value-key="value" multiple placeholder="판매자" class="w-full" aria-label="판매자 필터">
+          <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+          <template #default>{{ sel.sellers.length ? `판매자 ${sel.sellers.length}명` : '판매자' }}</template>
+        </USelectMenu>
+        <FavSelect block :kinds="[{ key: 'seller', label: '판매자' }]" :favs="favorites ?? []" :on="f => favOn(f as Favorite)" :count="f => favCount(f as Favorite)" @toggle="f => favToggle(f as Favorite)" @remove="f => emit('fav', f.kind as Favorite['kind'], f.name, false)" />
+      </div>
+      <UButton v-if="any" size="sm" variant="ghost" color="neutral" icon="i-lucide-x" class="justify-self-start" @click="sel = emptyFacet()">필터 해제</UButton>
     </div>
-    <div v-if="favorites?.length" class="facet-chips" aria-label="즐겨찾기">
-      <span v-for="f in favorites" :key="f.kind + f.name" class="chip-pair">
-        <UButton size="xs" :variant="favOn(f) ? 'solid' : 'soft'" :color="favOn(f) ? 'primary' : 'error'" @click="favToggle(f)">♥ {{ f.name }} <span class="opacity-70 tabular-nums">{{ favCount(f) }}</span></UButton>
-        <button type="button" class="chip-heart" :aria-label="`${f.name} 즐겨찾기 해제`" title="즐겨찾기 해제" @click="emit('fav', f.kind, f.name, false)">×</button>
-      </span>
-    </div>
-    <div v-if="top.length || any" class="facet-chips">
+    <div v-if="any" class="facet-chips" aria-label="적용된 필터">
       <span v-for="[k, v] in picked" :key="'s' + k + v" class="chip-pair">
-        <UButton size="xs" icon="i-lucide-x" @click="sel = { ...sel, labels: sel.labels.filter(x => x !== v), sellers: sel.sellers.filter(x => x !== v), actors: sel.actors.filter(x => x !== v) }">{{ v }}</UButton>
+        <UButton size="xs" icon="i-lucide-x" :title="`${KIND_LABEL[k]} 빼기`" @click="unpick(k, v)">{{ KIND_LABEL[k] }}: {{ v }}</UButton>
         <button v-if="favorites && !isFav(k, v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', k, v, true)">♡</button>
-      </span>
-      <span v-for="v in sel.tags.filter(t => !top.some(x => x.value === t))" :key="'t' + v" class="chip-pair">
-        <UButton size="xs" icon="i-lucide-x" @click="toggle(v)">{{ v }}</UButton>
-        <button v-if="favorites && !isFav('tag', v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', 'tag', v, true)">♡</button>
-      </span>
-      <span v-for="t in top" :key="t.value" class="chip-pair">
-        <UButton size="xs" :variant="sel.tags.includes(t.value) ? 'solid' : 'soft'" :color="sel.tags.includes(t.value) ? 'primary' : 'neutral'" @click="toggle(t.value)">{{ t.label }} <span class="opacity-70 tabular-nums">{{ t.suffix }}</span></UButton>
-        <button v-if="favorites && sel.tags.includes(t.value) && !isFav('tag', t.value)" type="button" class="chip-heart" :aria-label="`${t.value} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', 'tag', t.value, true)">♡</button>
       </span>
     </div>
   </div>
