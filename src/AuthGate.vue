@@ -10,6 +10,7 @@ import Fc2Settings from './Fc2Settings.vue'
 import DbSettings from './DbSettings.vue'
 import { loadFc2DbMode } from './fc2-db-mode'
 import RedditPullDebug from './RedditPullDebug.vue'
+import TranscodeSettings from './TranscodeSettings.vue'
 import { notify } from './notifications'
 import VaultApiSettings from './VaultApiSettings.vue'
 import HitomiSyncSettings from './HitomiSyncSettings.vue'
@@ -213,6 +214,8 @@ onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.remove
             <RedditPullDebug />
             <UButton variant="outline" color="neutral" type="button" @click="notify('debug', '테스트 알림입니다.')">알림 테스트</UButton>
             <DetailScrollDebug />
+            <h3>트랜스코딩 시험</h3>
+            <TranscodeSettings test />
           </div>
           <SettingsPane v-else-if="section !== 'security'" :section="section" :key="section" @library-changed="libraryRevision++" @organize="organize" />
           <div v-else class="security-content">

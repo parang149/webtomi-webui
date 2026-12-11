@@ -18,13 +18,11 @@ function onTime(e: Event) {
   lastT = v.currentTime
   if (!counted && played >= 10) { counted = true; emit('watched') }
 }
-type Probe = { container: string; vcodec: string | null; vtag: string | null; acodec: string | null; duration: number; direct: boolean; fps?: number }
-type Prep = { running: boolean; done: number; duration: number; error: string | null }
+type Probe = { container: string; vcodec: string | null; vtag: string | null; acodec: string | null; duration: number; direct: boolean; fps?: number; width?: number | null; height?: number | null }
 const probe = ref<Probe>()
 const ready = ref(false)
 const hls = ref(false)
 const hlsFailed = ref(false)
-const prep = ref<Prep | null>(null)
 const error = ref('')
 const player = ref<HTMLElement>()
 let timer = 0
@@ -47,7 +45,25 @@ const unsupported = computed(() => {
   return !!type && !document.createElement('video').canPlayType(type)
 })
 const useHls = computed(() => !ready.value && hls.value && !hlsFailed.value)
-const percent = computed(() => prep.value?.duration ? Math.min(100, Math.round(prep.value.done / prep.value.duration * 100)) : 0)
+// 실시간 변환(docs/transcode-plan.md 2단계): 이 기기가 못 여는 코덱·iPhone 세로 4K H.264면 자동, 아니면 버튼으로
+type Tc = { sid: string; url: string; device: string; decode: string; height: number }
+const tc = ref<Tc | null>(null)
+const tcBusy = ref(false)
+const iphoneRisk = computed(() => /iPhone|iPad/.test(navigator.userAgent) && probe.value?.vcodec === 'h264' && (probe.value?.height || 0) > 2304)
+async function startTc() {
+  tcBusy.value = true; error.value = ''
+  try {
+    const r = await fetch('/api/transcode/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: props.id }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d.error || '변환을 시작하지 못했습니다.')
+    tc.value = d; await nextTick(); player.value?.focus()
+  } catch (e) { error.value = e instanceof Error ? e.message : '변환을 시작하지 못했습니다.' } finally { tcBusy.value = false }
+}
+function stopTc() { if (tc.value) void fetch(`/api/transcode/s/${tc.value.sid}`, { method: 'DELETE', keepalive: true }); tc.value = null }
+const src = computed(() => tc.value ? tc.value.url : `/api/fc2/file/${props.id}/hls/master.m3u8`)
+const playing = computed(() => !!tc.value || ready.value || useHls.value)
+// 바로 재생(HLS)이 실패하면 실시간 변환으로
+function onHlsErr() { if (tc.value) { error.value = '변환 재생에 실패했습니다.'; return } hlsFailed.value = true; void startTc() }
 
 async function load() {
   error.value = ''
@@ -55,17 +71,11 @@ async function load() {
     const r = await fetch(`/api/fc2/file/${props.id}`)
     const d = await r.json()
     if (!r.ok) throw new Error(d.error || '영상 정보를 읽지 못했습니다.')
-    probe.value = d.probe; ready.value = d.ready; prep.value = d.prep; hls.value = !!d.hls
-    clearTimeout(timer)
-    if (prep.value?.running) timer = window.setTimeout(load, 1000)
+    probe.value = d.probe; ready.value = d.ready; hls.value = !!d.hls
+    // 바로 재생·MKV 바로 재생이 안 되거나, 이 기기가 못 여는 코덱·iPhone 세로 4K H.264면 실시간 변환
+    if (!tc.value && (unsupported.value || iphoneRisk.value || (!ready.value && !hls.value))) await startTc()
     else if (ready.value || useHls.value) { await nextTick(); player.value?.focus() }
   } catch (e) { error.value = e instanceof Error ? e.message : '영상 정보를 읽지 못했습니다.' }
-}
-async function prepare() {
-  error.value = ''
-  const r = await fetch(`/api/fc2/file/${props.id}/prepare`, { method: 'POST' })
-  if (!r.ok) { error.value = (await r.json().catch(() => ({}))).error || '준비를 시작하지 못했습니다.'; return }
-  await load()
 }
 // 플레이어 밖(재생 창 안 다른 곳)에 포커스가 있어도 단축키: 플레이어 안·입력 칸·별점(←→)·메뉴는 제외
 function onKey(e: KeyboardEvent) {
@@ -83,7 +93,7 @@ function onKey(e: KeyboardEvent) {
   e.preventDefault(); e.stopPropagation()
 }
 onMounted(() => { load(); window.addEventListener('keydown', onKey, true); qTimer = window.setInterval(quality, 1000) })
-onBeforeUnmount(() => { clearTimeout(timer); clearInterval(qTimer); window.removeEventListener('keydown', onKey, true) })
+onBeforeUnmount(() => { stopTc(); clearTimeout(timer); clearInterval(qTimer); window.removeEventListener('keydown', onKey, true) })
 </script>
 
 <template>
@@ -91,26 +101,23 @@ onBeforeUnmount(() => { clearTimeout(timer); clearInterval(qTimer); window.remov
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
     <template v-else-if="probe">
       <p v-if="unsupported" role="alert" class="auth-help">이 기기(브라우저)는 {{ probe.vcodec?.toUpperCase() }} 영상을 재생하지 못할 수 있습니다.</p>
-      <div v-if="mode === 'native' && (ready || useHls)" ref="player" tabindex="-1" class="player-box">
-        <video v-if="ready" class="player-skin" controls :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
-        <hlsjs-video v-else class="player-skin" controls :src="`/api/fc2/file/${id}/hls/master.m3u8`" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="hlsFailed = true" />
+      <div v-if="mode === 'native' && playing" ref="player" tabindex="-1" class="player-box">
+        <video v-if="ready && !tc" class="player-skin" controls :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
+        <hlsjs-video v-else :key="src" class="player-skin" controls :src="src" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="onHlsErr" />
       </div>
-      <video-player v-else-if="ready || useHls" ref="player" tabindex="-1" class="player-box">
+      <video-player v-else-if="playing" ref="player" tabindex="-1" class="player-box">
         <video-skin :class="['player-skin', { flat: mode === 'flat' }]">
-          <video v-if="ready" :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
-          <hlsjs-video v-else :src="`/api/fc2/file/${id}/hls/master.m3u8`" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="hlsFailed = true" />
+          <video v-if="ready && !tc" :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
+          <hlsjs-video v-else :key="src" :src="src" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="onHlsErr" />
         </video-skin>
         <media-hotkey keys="Enter" action="toggleFullscreen" />
       </video-player>
-      <div v-else class="prep">
-        <p v-if="hlsFailed" role="alert" class="auth-help">바로 재생(HLS)에 실패했습니다. 재생 준비로 재생하세요.</p>
-        <p>이 파일({{ probe.container.split(',')[0] }} · {{ codecName }})은 브라우저용 mp4로 다시 담아야 재생할 수 있습니다. 영상은 그대로 복사하고 원본은 건드리지 않습니다(서버 캐시에 저장).</p>
-        <template v-if="prep?.running">
-          <UProgress :model-value="percent" />
-          <p class="auth-help">다시 담는 중 {{ percent }}%</p>
-        </template>
-        <p v-else-if="prep?.error" role="alert" class="auth-help">{{ prep.error }}</p>
-        <UButton v-if="!prep?.running" icon="i-lucide-play" @click="prepare">재생 준비</UButton>
+      <p v-else class="auth-help">{{ hlsFailed ? '바로 재생(HLS)에 실패해 변환합니다. ' : '' }}{{ tcBusy ? '변환 준비 중…' : '이 파일은 바로 재생할 수 없습니다. [변환해서 보기]를 누르세요.' }}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <UButton v-if="!tc" size="xs" variant="soft" color="neutral" icon="i-lucide-cpu" :loading="tcBusy" @click="startTc">변환해서 보기</UButton>
+        <UButton v-else size="xs" variant="soft" color="neutral" icon="i-lucide-file-video" @click="stopTc">원본으로 보기</UButton>
+        <span v-if="tc" class="text-xs text-primary">변환 재생 · {{ tc.device }} · 풀기 {{ tc.decode }} · {{ tc.height }}p</span>
+        <span v-else-if="iphoneRisk" class="text-xs text-warning">이 기기에선 세로 4K H.264가 떨릴 수 있습니다.</span>
       </div>
       <p class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분<template v-if="drop"> · 놓친 프레임 {{ drop.d }} / {{ drop.t }}</template> · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
     </template>
@@ -123,7 +130,6 @@ onBeforeUnmount(() => { clearTimeout(timer); clearInterval(qTimer); window.remov
 .player-box{display:block;outline:none}
 .player-skin{display:block;width:100%;aspect-ratio:16/9;background:#000}
 .player-skin video,.player-skin hlsjs-video{display:block;width:100%;height:100%}
-.prep{display:grid;gap:8px;padding:16px;border-radius:10px;background:var(--ui-bg-elevated)}
 </style>
 
 <style>
