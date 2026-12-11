@@ -11,7 +11,7 @@ import { scrollToControls, useIncremental } from './incremental'
 import SourceTabs from './SourceTabs.vue'
 import RedditPane from './RedditPane.vue'
 import { ehentaiCover } from './ehentai-cover'
-const props = defineProps<{ books: {id:string;title:string;pages:number;readable?:boolean}[] }>()
+const props = defineProps<{ books: {id:string;title:string;pages:number;readable?:boolean;metadata?:{source?:string;ehentai_id?:number}}[] }>()
 type LocalBook = (typeof props.books)[number]
 const emit = defineEmits<{ read: [LocalBook & {remote?:boolean}]; localDetail: [LocalBook]; remoteDetail: [Gallery]; ehentaiRead: [EhentaiGallery, number, string]; ehentaiDetail: [EhentaiGallery]; toonRead: ['toon' | 'wolf', number, number, string]; toonDetail: [ToonSeries]; reading: [boolean] }>()
 const error = ref(''), busy = ref('')
@@ -31,7 +31,12 @@ const localBooks = computed(() => {
   const books = new Map<string, (typeof props.books)[number]>()
   for (const book of props.books) {
     const key = readingHistory.value[book.id]?.key
-    if (key && book.readable !== false && !books.has(key)) books.set(key, book)
+    if (!key || book.readable === false) continue
+    // 같은 번호를 두 사이트에서 받았으면 기록과 같은 사이트 파일을 먼저(Hitomi 기록 → Hitomi 파일)
+    const eh = book.metadata?.source === 'ehentai' || !!book.metadata?.ehentai_id
+    const want = key.startsWith('ehentai')
+    const old = books.get(key)
+    if (!old || (eh === want && (old.metadata?.source === 'ehentai' || !!old.metadata?.ehentai_id) !== want)) books.set(key, book)
   }
   return books
 })
@@ -55,6 +60,8 @@ function coverUrl(entry: History) {
   return ''
 }
 const entryId = (entry: History) => entry.key.match(/^(?:remote|ehentai|ehentai-library|toon|wolf):(\d+)/)?.[1] ?? null
+// 라이브러리 카드와 같은 정보 줄(출처 · 언어 · 페이지)
+const workInfo = (entry: History) => [({ ehentai: 'E-Hentai', toon: '일일툰', hitomi: 'Hitomi' } as const)[entrySource(entry)], entry.work?.language ?? '', `${entry.work?.pages || entry.total || '?'}페이지`].filter(Boolean).join(' · ')
 const entrySource = (entry: History) => entry.key.startsWith('toon:') || entry.key.startsWith('wolf:') ? 'toon' : entry.key.startsWith('ehentai:') || entry.key.startsWith('ehentai-library:') ? 'ehentai' : 'hitomi'
 /** One card per entry; 만화 episodes of the same series share one card (latest episode first). */
 type Item = { key: string; entry: History; group?: History[] }
@@ -148,7 +155,7 @@ onMounted(refreshReading)
     <p v-if="error || historyError" role="alert">{{ error || historyError }}</p>
     <p v-if="!items.length">아직 읽기 기록이 없습니다.</p>
     <div class="results history-results" :class="{ 'results-list': layout === 'list' }">
-      <GalleryCard v-for="{ key, entry, group } in shownItems" :key="key" :layout="layout" :title="group ? seriesTitle({ key, entry, group }) : entry.title.startsWith('remote:') ? `작품 #${entry.key.slice(7)}` : entry.title" :cover="coverUrl(entry)" :id="entryId(entry)" :info="group ? `${entry.key.startsWith('wolf:') ? '늑대툰' : '일일툰'} · 최근 ${episodeName({ key, entry, group })} · 기록 ${group.length}화` : ({ ehentai: 'E-Hentai', toon: '일일툰', hitomi: 'Hitomi' } as const)[entrySource(entry)]" :badge="entry.completed ? { label: '읽음', color: 'success' } : { label: `읽는 중 ${entry.furthest}/${entry.total || '?'}`, color: 'primary' }" :date="`읽은 날짜 ${date(entry.updated_at)}`" @detail="open(entry, true)" @cover-error="src => coverErrors.add(src)">
+      <GalleryCard v-for="{ key, entry, group } in shownItems" :key="key" :layout="layout" :title="group ? seriesTitle({ key, entry, group }) : localBooks.get(entry.key)?.title || (entry.title.startsWith('remote:') ? `작품 #${entry.key.slice(7)}` : entry.title)" :cover="coverUrl(entry)" :id="entryId(entry)" :info="group ? `${entry.key.startsWith('wolf:') ? '늑대툰' : '일일툰'} · 최근 ${episodeName({ key, entry, group })} · 기록 ${group.length}화` : workInfo(entry)" :kind="group ? null : entry.work?.type" :artists="group ? [] : entry.work?.artists" :groups="group ? [] : entry.work?.groups" :tags="group ? [] : entry.work?.tags" :badge="entry.completed ? { label: '읽음', color: 'success' } : { label: `읽는 중 ${entry.furthest}/${entry.total || '?'}`, color: 'primary' }" :date="`읽은 날짜 ${date(entry.updated_at)}`" @detail="open(entry, true)" @cover-error="src => coverErrors.add(src)">
         <UButton :disabled="!!busy" @click="open(entry)">{{ busy === entry.key ? '불러오는 중…' : '이어 읽기' }}</UButton>
         <UButton v-if="group" variant="outline" color="neutral" :disabled="!!busy" @click="open(entry, true)">회차 보기</UButton>
         <UButton v-else variant="outline" color="neutral" :disabled="!!busy" @click="markUnread(entry)">{{ layout === 'list' ? '안 읽음' : '안 읽음으로 변경' }}</UButton>

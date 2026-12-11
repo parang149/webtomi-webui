@@ -1,7 +1,9 @@
 import { ref } from 'vue'
 import type { EhentaiGallery } from './EhentaiSearch.vue'
 export type EhentaiDetails = Pick<EhentaiGallery, 'thumb' | 'category' | 'posted' | 'rating' | 'tags' | 'uploader'>
-export type History = { key: string; title: string; page: number; total: number; furthest: number; completed: boolean; updated_at: number; ehentai?: EhentaiDetails }
+export type History = { key: string; title: string; page: number; total: number; furthest: number; completed: boolean; updated_at: number; ehentai?: EhentaiDetails; work?: HistoryWork }
+/** 서버가 붙인 작품 정보(hitomi.sqlite3). 카드를 라이브러리와 같게 그림 */
+export type HistoryWork = { type?: string; language?: string; pages?: number; artists?: string[]; groups?: string[]; tags?: (string | { tag: string; female?: number | string; male?: number | string })[] }
 export const historySources = [
   { id: 'all', label: '전체' }, { id: 'hitomi', label: 'Hitomi' }, { id: 'ehentai', label: 'E-Hentai' }, { id: 'toon', label: '만화' },
 ] as const
