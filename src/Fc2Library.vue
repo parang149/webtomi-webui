@@ -98,7 +98,22 @@ const day = (ms: number) => new Date(ms).toLocaleDateString()
 
 // 새로 불러오면 서버 썸네일 주소를 바꿔 실패했던 사진도 다시 요청
 const loadN = ref(0)
-const bust = (u: string) => u.startsWith('/api/') ? `${u}${u.includes('?') ? '&' : '?'}v=${loadN.value}` : u
+// 썸네일 다시 받기: 새로고침 때 전체(v), 조용히 다시 읽을 때는 항목이 바뀐 작품만(t) 번호를 올림
+const tver = ref<Record<string, number>>({})
+let prevUpd: Record<string, unknown> | null = null
+function markChanged(inf: Record<string, any>) {
+  const next: Record<string, unknown> = {}
+  for (const [k, i] of Object.entries(inf || {})) {
+    const u = i?.item?.updatedAt ?? null; next[k] = u
+    if (prevUpd && k in prevUpd && prevUpd[k] !== u) tver.value[k] = (tver.value[k] || 0) + 1
+  }
+  prevUpd = next
+}
+const bust = (u: string) => {
+  if (!u.startsWith('/api/')) return u
+  const k = u.startsWith('/api/thumb/') ? decodeURIComponent(u.slice(11).split('?')[0]) : ''
+  return `${u}${u.includes('?') ? '&' : '?'}v=${loadN.value}${tver.value[k] ? `&t=${tver.value[k]}` : ''}`
+}
 // quiet: DB가 바뀌어 자동으로 다시 읽을 때(로딩 표시·썸네일 다시 받기 없음)
 async function load(quiet = false) {
   if (!quiet) { loadN.value++; loading.value = true; error.value = '' }
@@ -107,7 +122,7 @@ async function load(quiet = false) {
     if (!r.ok) throw new Error('불러오지 못했습니다.')
     const d = await r.json()
     void loadActors(true)
-    files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
+    markChanged(d.info); files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
   } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { if (!quiet) loading.value = false }
 }
