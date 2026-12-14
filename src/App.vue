@@ -11,6 +11,9 @@ import ToonSearch, { type ToonSeries, type ToonSeriesInfo, type ToonEpisode, typ
 import ReadingHistory from './ReadingHistory.vue'
 import DownloadsPane from './DownloadsPane.vue'
 import AppToasts from './AppToasts.vue'
+import TrashDialog from './TrashDialog.vue'
+import TrashModeSwitch from './TrashModeSwitch.vue'
+import { sendToTrash, loadTrashMode } from './trash-client'
 import { trackLibraryTask } from './organize-job'
 import LibraryJobsPane from './LibraryJobsPane.vue'
 const workTab = ref<'downloads' | 'library'>('downloads')
@@ -170,7 +173,7 @@ function storedOption<T extends string>(key: string, options: readonly T[], fall
   return value
 }
 const redditStoredCount = ref(0)
-const librarySource = storedOption('library-source', ['all', 'hitomi', 'ehentai', 'toon', 'reddit', 'fc2'], 'all')
+const librarySource = storedOption('library-source', ['hitomi', 'ehentai', 'toon', 'reddit', 'fc2'], 'hitomi')
 const isComic = (book: Book) => book.metadata?.source === 'toon' || book.metadata?.source === 'wolf'
 const bookSource = (book: Book) => isComic(book) ? 'toon' : book.metadata?.source === 'ehentai' || book.metadata?.ehentai_id ? 'ehentai' : 'hitomi'
 // Downloaded 일일툰 episodes, grouped by series (oldest episode first).
@@ -204,6 +207,16 @@ const sortDirection = storedOption('library-sort-direction', ['asc', 'desc'], 'a
 const libraryLayout = storedOption('library-layout', ['grid', 'list'], 'grid')
 // 라이브러리 선택(동작은 나중에): 출처·필터를 바꿔도 유지
 const libSelecting = ref(false), libPicked = ref(new Set<string>())
+const isLibraryBook = (b?: Book | null) => !!b && !/^(toon|wolf)-/.test(b.id) && books.value.some(x => x.id === b.id)
+async function trashBooks(list: Book[]) {
+  const ok = list.filter(b => isLibraryBook(b))
+  if (!ok.length) return
+  if (await sendToTrash(ok.map(b => ({ site: 'library' as const, book: b.id })), ok.length === 1 ? `「${ok[0]!.title}」` : `작품 ${ok.length}개`, bookSource(ok[0]!) === 'ehentai' ? 'ehentai' : 'hitomi')) {
+    libSelecting.value = false; libPicked.value = new Set()
+    if (screen.value.local || screen.value.reader) navigate({ tab: tab.value })
+    void refresh()
+  }
+}
 function toggleLib(id: string) { const s = new Set(libPicked.value); if (!s.delete(id)) s.add(id); libPicked.value = s }
 const { shown: shownBooks, more: moreBooks, sentinel: bookSentinel } = useIncremental(() => visible.value, () => [filter.value, librarySource.value, readingFilter.value, sort.value, sortDirection.value, libraryLayout.value])
 watch(libraryLayout, () => scrollToControls('.library-filters'))
@@ -246,14 +259,14 @@ function entryOf(book: Book): GalleryEntry {
   if (!e) { const m = book.metadata; e = { artist: m?.artists ?? [], group: m?.groups ?? [], series: m?.parodys ?? [], character: m?.characters ?? [], tag: (m?.tags ?? []).map(tagName), uploader: m?.uploader ?? null }; entryCache.set(book, e) }
   return e
 }
-const facetOn = computed(() => librarySource.value === 'all' || librarySource.value === 'hitomi' || librarySource.value === 'ehentai')
-const facetList = computed(() => libraryBooks.value.filter(book => !/^(toon|wolf)-series:/.test(book.id) && (librarySource.value === 'all' || librarySource.value === bookSource(book))).map(entryOf))
+const facetOn = computed(() => librarySource.value === 'hitomi' || librarySource.value === 'ehentai')
+const facetList = computed(() => libraryBooks.value.filter(book => !/^(toon|wolf)-series:/.test(book.id) && librarySource.value === bookSource(book)).map(entryOf))
 const facetActive = computed(() => (Object.values(libFacet.value) as string[][]).reduce((n, v) => n + v.length, 0))
 const facetOk = (book: Book) => !facetOn.value || !facetActive.value || (Object.entries(libFacet.value) as [keyof Filters, string[]][]).every(([k, vs]) => vs.every(v => entryOf(book)[k].includes(v)))
 const visible = computed(() => {
   const items = libraryBooks.value.filter(book =>
     facetOk(book) &&
-    (librarySource.value === 'all' || librarySource.value === bookSource(book))
+    librarySource.value === bookSource(book)
     && searchText(book).includes(filter.value.toLowerCase())
     && (readingFilter.value === 'all' || readState(book.id, book.pages) === readingFilter.value))
   const direction = sortDirection.value === 'asc' ? 1 : -1
@@ -415,6 +428,7 @@ watch(() => props.workRevision, () => {
 })
 let libraryEvents: EventSource | undefined
 onMounted(() => {
+  void loadTrashMode()
   void loadGalleryFavs()
   libraryEvents = new EventSource('/api/library/events')
   libraryEvents.addEventListener('library-changed', () => void refresh())
@@ -493,15 +507,15 @@ onUnmounted(() => {
       <Transition name="tab-fade">
       <section v-show="tab === 'library'">
       <div class="toolbar library-toolbar"><h2>라이브러리<span v-if="busy" role="status" class="library-busy">확인 중…</span></h2></div>
-      <SourceTabs v-model="librarySource" label="라이브러리 출처" reddit fc2 />
+      <SourceTabs v-model="librarySource" label="라이브러리 출처" reddit fc2 no-all />
       <!-- 스캔은 Hitomi·E-Hentai 탭에서만(같은 스캔이 두 폴더를 함께 읽음, docs/library-scan-buttons-plan.md) -->
       <div v-if="librarySource === 'hitomi' || librarySource === 'ehentai'" class="work-tabs library-scan"><UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="refresh(false)" :disabled="busy">전체 스캔</UButton><UButton variant="soft" color="neutral" icon="i-lucide-folder-sync" @click="refresh(true)" :disabled="busy">새 파일·변경 스캔</UButton></div>
       <template v-if="librarySource !== 'reddit' && librarySource !== 'fc2'">
       <label>라이브러리 검색<UInput v-model="filter" type="search" placeholder="제목·ID·작가·태그로 찾기" />
 </label>
-      <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<SortSelect v-model="sort" v-model:direction="sortDirection" label="정렬" :options="[{ value: 'title', label: '제목순' }, { value: 'recent', label: '읽은 날짜', desc: true }, { value: 'artist', label: '작가순' }, { value: 'download', label: '받은 날짜', desc: true }]" /></label><div class="library-view-row"><UButton size="sm" color="neutral" :variant="libSelecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="libSelecting = !libSelecting; libPicked = new Set()">{{ libSelecting ? `${libPicked.size}개 선택` : '선택' }}</UButton><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div></div>
+      <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<SortSelect v-model="sort" v-model:direction="sortDirection" label="정렬" :options="[{ value: 'title', label: '제목순' }, { value: 'recent', label: '읽은 날짜', desc: true }, { value: 'artist', label: '작가순' }, { value: 'download', label: '받은 날짜', desc: true }]" /></label><div class="library-view-row"><UButton size="sm" color="neutral" :variant="libSelecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="libSelecting = !libSelecting; libPicked = new Set()">{{ libSelecting ? `${libPicked.size}개 선택` : '선택' }}</UButton><TrashModeSwitch v-if="librarySource === 'hitomi' || librarySource === 'ehentai'" :site="librarySource" /><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div></div>
       <FilterFold v-if="facetOn" class="library-facet" storage-key="library-facet-open" label="작가·태그 필터" :active="facetActive"><GalleryFacetBar v-model="libFacet" :list="facetList" storage-key="library-facet" /></FilterFold>
-      <div v-if="libSelecting" class="library-select-bar"><UButton size="sm" variant="soft" color="neutral" @click="libPicked = new Set(visible.map(b => b.id))">전체 선택 ({{ visible.length }})</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!libPicked.size" @click="libPicked = new Set()">해제</UButton></div>
+      <div v-if="libSelecting" class="library-select-bar"><UButton size="sm" variant="soft" color="neutral" @click="libPicked = new Set(visible.map(b => b.id))">전체 선택 ({{ visible.length }})</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!libPicked.size" @click="libPicked = new Set()">해제</UButton><UButton size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" class="ms-auto" :disabled="!libPicked.size" @click="trashBooks(books.filter(b => libPicked.has(b.id)))">휴지통으로 ({{ libPicked.size }})</UButton></div>
       <p v-if="error || historyError" role="alert">{{ error || historyError }}</p>
       <section class="results library-results" :class="{ 'results-list': libraryLayout === 'list' }">
         <template v-for="book in shownBooks" :key="book.id">
@@ -515,27 +529,28 @@ onUnmounted(() => {
         </template>
       </section>
       <div v-if="moreBooks" ref="bookSentinel" class="load-more" aria-hidden="true" />
-      <section v-if="!busy && !error && !books.length && !(librarySource === 'all' && redditStoredCount)" class="empty"><h2>아직 작품이 없습니다</h2><p>서버의 <code>라이브러리/작품명/</code> 폴더에 JPG, PNG, WebP 또는 GIF 이미지를 넣고 전체 스캔을 실행하세요.</p><p>이 경로는 서버 PC 기준입니다. 파일명 순서로 표시됩니다.</p></section>
-      <p v-else-if="!busy && !error && !visible.length && !(librarySource === 'all' && redditStoredCount)" class="empty">선택한 조건에 맞는 작품이 없습니다.</p>
+      <section v-if="!busy && !error && !books.length" class="empty"><h2>아직 작품이 없습니다</h2><p>서버의 <code>라이브러리/작품명/</code> 폴더에 JPG, PNG, WebP 또는 GIF 이미지를 넣고 전체 스캔을 실행하세요.</p><p>이 경로는 서버 PC 기준입니다. 파일명 순서로 표시됩니다.</p></section>
+      <p v-else-if="!busy && !error && !visible.length" class="empty">선택한 조건에 맞는 작품이 없습니다.</p>
       </template>
       <Fc2Library v-if="tab === 'library' && librarySource === 'fc2'" />
-      <RedditPane v-if="tab === 'library' && (librarySource === 'reddit' || librarySource === 'all')" saved-only :search-text="filter" @stored-count="redditStoredCount = $event" @reading="value => { redditReading = value; emit('reading', value) }" />
+      <RedditPane v-if="tab === 'library' && librarySource === 'reddit'" saved-only :search-text="filter" @stored-count="redditStoredCount = $event" @reading="value => { redditReading = value; emit('reading', value) }" />
       </section>
       </Transition>
     </div>
     <UModal title="작품 상세" :open="!!selected" :ui="{ content: 'sm:max-w-3xl' }" @update:open="open => { if (!open) goBack() }">
         <template #body><div class="library-detail">
           <template v-if="detailBook">
-          <GalleryDetail :title="detailBook.title" :cover="detailBook.readable !== false ? imageUrl(detailBook, 0) : ''" :placeholder="detailBook.formats?.join(' / ').toUpperCase()" :kind="detailBook.metadata?.type" :badge="readBadge(detailBook.id,detailBook.pages)" :info="libraryInfo(detailBook, true)" :id="detailBook.metadata?.id || detailBook.metadata?.ehentai_id" :fields="[{name:'작가',values:detailBook.metadata?.artists},{name:'그룹',values:detailBook.metadata?.groups},{name:'시리즈',values:detailBook.metadata?.parodys},{name:'캐릭터',values:detailBook.metadata?.characters}]" :tags="detailBook.metadata?.tags" :date="detailDates(detailBook)" :uploader="detailBook.metadata?.uploader" :external-url="detailBook.metadata?.source === 'ehentai' && detailBook.metadata.ehentai_id && detailBook.metadata.ehentai_token ? `https://e-hentai.org/g/${detailBook.metadata.ehentai_id}/${detailBook.metadata.ehentai_token}/` : undefined" external-label="E-Hentai에서 열기" :xml-refresh="detailBook.formats?.some(f => ['source','cbz','zip'].includes(f))" :xml-refreshing="xmlRefreshing" @refresh-xml="refreshXml(detailBook)">
+          <GalleryDetail :title="detailBook.title" :cover="detailBook.readable !== false ? imageUrl(detailBook, 0) : ''" :placeholder="detailBook.formats?.join(' / ').toUpperCase()" :kind="detailBook.metadata?.type" :badge="readBadge(detailBook.id,detailBook.pages)" :info="libraryInfo(detailBook, true)" :id="detailBook.metadata?.id || detailBook.metadata?.ehentai_id" :fields="[{name:'작가',values:detailBook.metadata?.artists},{name:'그룹',values:detailBook.metadata?.groups},{name:'시리즈',values:detailBook.metadata?.parodys},{name:'캐릭터',values:detailBook.metadata?.characters}]" :tags="detailBook.metadata?.tags" :date="detailDates(detailBook)" :uploader="detailBook.metadata?.uploader" :external-url="detailBook.metadata?.source === 'ehentai' && detailBook.metadata.ehentai_id && detailBook.metadata.ehentai_token ? `https://e-hentai.org/g/${detailBook.metadata.ehentai_id}/${detailBook.metadata.ehentai_token}/` : undefined" external-label="E-Hentai에서 열기" :xml-refresh="detailBook.formats?.some(f => ['source','cbz','zip'].includes(f))" :xml-refreshing="xmlRefreshing" :menu="isLibraryBook(detailBook) ? [{ label: '휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => trashBooks([detailBook!]) }] : undefined" @refresh-xml="refreshXml(detailBook)">
             <template v-if="detailBook.readable !== false && !screen.readerDetail" #actions><UButton class="read-button" @click="open(detailBook)">{{ record(detailBook.id) ? '이어 읽기' : '읽기' }}</UButton><UButton variant="outline" color="neutral" @click="mark(detailBook,readState(detailBook.id,detailBook.pages) !== 'read')">{{ readState(detailBook.id,detailBook.pages) === 'read' ? '안 읽음으로 변경' : '읽음으로 표시' }}</UButton></template>
             <p v-if="detailBook.readable === false" class="detail-date">압축/PDF의 브라우저 열람은 아직 지원하지 않습니다.</p>
           </GalleryDetail>
           </template>
         </div></template>
     </UModal>
-    <Reader v-if="active" :key="`${active.toon ? active.toon.site ?? 'toon' : active.ehentaiToken ? 'ehentai' : active.remote ? 'remote' : 'local'}:${active.id}:${active.ehentaiToken ?? ''}`" :book="active" :detail-error="readerDetailError" :back-prompt="backPrompt" @detail="showReaderDetail" @close="goBack" @episode="toonStep" />
+    <Reader v-if="active" :key="`${active.toon ? active.toon.site ?? 'toon' : active.ehentaiToken ? 'ehentai' : active.remote ? 'remote' : 'local'}:${active.id}:${active.ehentaiToken ?? ''}`" :book="active" :detail-error="readerDetailError" :back-prompt="backPrompt" :trash-action="isLibraryBook(active) ? 'trash' : undefined" @trash="trashBooks([active!])" @detail="showReaderDetail" @close="goBack" @episode="toonStep" />
   </main>
   <AppToasts />
+  <TrashDialog />
 </template>
 
 <style scoped>
@@ -555,7 +570,7 @@ onUnmounted(() => {
 <style>
 
 
-.main-nav{justify-content:flex-start;gap:4px;position:sticky;top:0;z-index:8;margin:4px 0 22px;padding:4px 0 0;background:var(--canvas);}
+.main-nav{justify-content:flex-start;gap:4px;position:sticky;top:0;z-index:8;margin:4px 0 22px;padding:4px 0 0;background:var(--canvas);box-shadow:0 0 0 100vmax var(--canvas);clip-path:inset(0 -100vmax)}
 .main-nav-list{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(calc((100% - 16px) / 5),1fr);gap:4px;width:100%;list-style:none;padding:0;margin:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch}.main-nav-list::-webkit-scrollbar{display:none}.main-nav-list.fade-right{mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}.main-nav-list.fade-left{mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent)}.main-nav-list.fade-left.fade-right{mask-image:linear-gradient(to right,transparent,#000 28px,#000 calc(100% - 28px),transparent)}@media(min-width:640px){.main-nav-list{grid-auto-columns:minmax(0,1fr)}}
 .main-nav button{display:flex;width:100%;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
 

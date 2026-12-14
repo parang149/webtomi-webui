@@ -14,10 +14,11 @@ import BackConfirm from './BackConfirm.vue'
 import DeleteConfirm from './DeleteConfirm.vue'
 import { copyText, fname as name, refetchOne, shownTitle, type File, type Group, type Watch } from './fc2-groups'
 import type { Facet } from './FacetBar.vue'
+import { sendToTrash } from './trash-client'
 const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
 
 // nav: 목록 안 차례(있으면 ‹ ›·←→·스와이프), filterable: 판매자·태그 누르면 필터(없으면 복사)
-const props = defineProps<{ group?: Group; views: Watch; nav?: { index: number; total: number } | null; filterable?: boolean; items?: any[]; thumbSrc?: (u: string) => string }>()
+const props = defineProps<{ group?: Group; views: Watch; nav?: { index: number; total: number } | null; filterable?: boolean; items?: any[]; thumbSrc?: (u: string) => string; trashable?: boolean }>()
 const emit = defineEmits<{ close: []; step: [d: number]; filter: [key: keyof Facet, name: string]; actor: [id: number]; changed: [quiet?: boolean]; watched: [key: string, w: { count: number; last: number }] }>()
 const g = computed(() => props.group)
 const { backAsk, backLeave, backStay } = useBackGuard(() => !!g.value, () => emit('close'))
@@ -81,6 +82,14 @@ async function rate(x: Group | undefined, v: number | null) {
 const playing = ref<File>()
 const playingGroup = ref<Group>()
 function play(x: Group, f: File) { playing.value = f; playingGroup.value = x }
+// 휴지통으로(docs/trash-plan.md): 작품 전체 또는 파일 하나. 다 옮기면 상세창 닫음
+async function trashFiles(x: Group, files: File[]) {
+  const what = files.length === x.files.length ? `「${x.code ? (x.site === 'fc2' || !x.site ? `FC2-PPV-${x.code}` : x.code) : name(files[0]!.path)}」 파일 ${files.length}개` : `「${name(files[0]!.path)}」`
+  if (!await sendToTrash(files.map(f => ({ site: 'fc2' as const, file: f.id })), what, 'fc2')) return
+  if (playing.value && files.some(f => f.id === playing.value!.id)) playing.value = undefined
+  emit('changed')
+  if (files.length === x.files.length) emit('close')
+}
 defineExpose({ play })
 // 10초 이상 재생되면 본 횟수 +1(서버), 화면에도 바로 반영
 async function onWatched() {
@@ -282,13 +291,14 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
               <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'javten'" :disabled="(!!dBusy && dBusy !== 'javten')" @click="detailFetch('javten')">{{ dBusy === 'javten' ? '가져오는 중…' : 'FC2HUB에서 받기' }}</UButton>
               <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'supjav'" :disabled="(!!dBusy && dBusy !== 'supjav')" @click="detailFetch('supjav')">{{ dBusy === 'supjav' ? '가져오는 중…' : 'supjav에서 받기' }}</UButton>
             </template>
+            <UDropdownMenu v-if="trashable && g.files.length" :items="[{ label: '작품 전체 휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => trashFiles(g!, g!.files) }]" :content="{ align: 'end' }"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-ellipsis-vertical" aria-label="더 보기" /></UDropdownMenu>
           </div>
         </div>
       </template>
     </UModal>
     <ItemEditor v-model:open="editorOpen" :item="g?.info?.item || null" :busy="saving" :suggest="suggest" :img-src="ppThumb" :frame-base="frameBase" :upload-url="g?.info?.item && g?.key ? `/api/thumb/${encodeURIComponent(g.key)}/upload` : undefined" @uploaded="thumbUp = true" :fetch-url="g?.info?.item && g?.key ? fetchUrl : undefined" @save="saveItem" @clear-frames="clearFrames"><template #extra><UButton v-if="g?.info?.item" type="button" icon="i-lucide-trash-2" variant="ghost" color="error" class="me-auto" @click="delOpen = true">DB에서 삭제</UButton></template></ItemEditor>
     <UModal :open="!!playing" :title="playing ? name(playing.path) : ''" :ui="{ content: 'sm:max-w-5xl', title: 'pe-10' }" @update:open="v => { if (!v) playing = undefined }">
-      <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched" />
+      <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched"><template v-if="trashable && playingGroup" #menu><UDropdownMenu :items="[{ label: '이 파일 휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => { if (playing && playingGroup) void trashFiles(playingGroup, [playing]) } }]" :content="{ align: 'end' }"><UButton size="xs" variant="soft" color="neutral" icon="i-lucide-ellipsis-vertical" aria-label="더 보기" /></UDropdownMenu></template></Fc2Player>
         <div v-if="playingGroup?.info?.item" class="player-rating"><StarRating :model-value="ratingOf(playingGroup)" label="별점" @update:model-value="v => rate(playingGroup, v)" /></div></template>
     </UModal>
     <DeleteConfirm :open="delOpen" title="DB에서 삭제할까요?" :text="`${g?.code || ''} 작품 정보·별점·편집 내용·본 횟수를 지웁니다. 영상 파일은 그대로입니다.`" :note="g?.files.length ? '파일이 있어 다음 스캔 때 정보 없이 다시 생기고, 정보는 다시 가져옵니다.' : undefined" :busy="delBusy" @cancel="delOpen = false" @ok="delWork" />

@@ -3,6 +3,8 @@ import JobProgress, { type JobState } from './JobProgress.vue'
 import SortSelect from './SortSelect.vue'
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { sendToTrash } from './trash-client'
+import TrashModeSwitch from './TrashModeSwitch.vue'
 import ViewToggle from './ViewToggle.vue'
 import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
@@ -74,8 +76,19 @@ function menu(g: Group) {
   if (props.dbOnly && g.code && g.site === 'fc2') items.push({ label: 'supjav에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g) }, { label: 'FC2HUB에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g, 'javten') })
   if (g.code && g.site !== 'fc2') items.push(...(m?.homepage && /^https?:\/\//.test(m.homepage) ? [{ label: `${m.provider}에서 열기`, icon: 'i-lucide-external-link', to: m.homepage, target: '_blank' }] : []), { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') }, { label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
   if (g.code && g.site === 'fc2') items.push({ label: 'FC2DB에서 열기', icon: 'i-lucide-external-link', to: fc2db(g.code), target: '_blank' }, { label: 'FC2에서 열기', icon: 'i-lucide-external-link', to: fc2page(g.code), target: '_blank' }, { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') })
+  if (!props.dbOnly && g.files.length) items.push({ label: '휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => trashGroups([g]) })
   return items
 }
+// 휴지통으로(docs/trash-plan.md): 작품 파일 전부
+async function trashGroups(list: Group[]) {
+  const files = list.flatMap(g => g.files)
+  if (!files.length) return
+  const what = list.length === 1 ? `「${shown(list[0]!)}」 파일 ${files.length}개` : `작품 ${list.length}개 (파일 ${files.length}개)`
+  if (await sendToTrash(files.map(f => ({ site: 'fc2' as const, file: f.id })), what, 'fc2')) { selecting.value = false; picked.value = new Set(); void load(true) }
+}
+const onTrashChanged = () => { void load(true) }
+onMounted(() => window.addEventListener('hitomi-trash-changed', onTrashChanged))
+onUnmounted(() => window.removeEventListener('hitomi-trash-changed', onTrashChanged))
 const facet = ref<Facet>((() => { try { const v = JSON.parse(localStorage.getItem(props.dbOnly ? 'fc2db-facet' : 'fc2-facet') || 'null'); return v?.tags ? { ...emptyFacet(), ...v } : emptyFacet() } catch { return emptyFacet() } })())
 // 상세에서 태그·판매자·출연자를 누르면 필터에 추가
 const actorId = ref<number | null>(null)
@@ -355,7 +368,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
     <div class="fc2-bar">
-      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch?.running" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton>
+      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch?.running" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton><TrashModeSwitch v-if="!dbOnly" site="fc2" />
       <template v-if="selecting">
         <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running" @click="picked = new Set(visible.filter(pickable).map(g => g.key))">전체 선택 ({{ visible.filter(pickable).length }})</UButton>
         <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running || !picked.size" @click="picked = new Set()">해제</UButton>
@@ -363,6 +376,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('supjav')">supjav에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('javten')">FC2HUB에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-refresh-cw" :disabled="!picked.size || !!metaJob?.running" @click="refetchPicked">작품 정보 재수집</UButton>
+          <UButton v-if="!dbOnly" size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" :disabled="!picked.size" @click="trashGroups(visible.filter(g => picked.has(g.key)))">휴지통으로 ({{ picked.size }})</UButton>
         </template>
       </template>
       <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>
@@ -403,7 +417,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       </li>
     </ul>
     <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
-    <Fc2Detail ref="det" :group="detail" :views="watch_" :nav="dIndex >= 0 ? { index: dIndex, total: visible.length } : null" filterable :items="editItems" :thumb-src="bust" @close="closeDetail" @step="step" @filter="addFacet" @actor="id => actorId = id" @changed="q => load(q)" @watched="(k, w) => watch_ = { ...watch_, [k]: w }" />
+    <Fc2Detail ref="det" :trashable="!dbOnly" :group="detail" :views="watch_" :nav="dIndex >= 0 ? { index: dIndex, total: visible.length } : null" filterable :items="editItems" :thumb-src="bust" @close="closeDetail" @step="step" @filter="addFacet" @actor="id => actorId = id" @changed="q => load(q)" @watched="(k, w) => watch_ = { ...watch_, [k]: w }" />
     <ActorDetail :id="actorId" filterable :works="actorWorks" @close="actorId = null" @filter="n => { actorId = null; addFacet('actors', n) }" @open="actorOpen" />
   </section>
 </template>

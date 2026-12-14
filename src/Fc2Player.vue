@@ -118,6 +118,7 @@ onBeforeUnmount(() => { stopTc(); clearTimeout(timer); clearInterval(qTimer); wi
         <UButton v-else size="xs" variant="soft" color="neutral" icon="i-lucide-file-video" @click="stopTc">원본으로 보기</UButton>
         <span v-if="tc" class="text-xs text-primary">변환 재생 · {{ tc.device }} · 풀기 {{ tc.decode }} · {{ tc.height }}p</span>
         <span v-else-if="iphoneRisk" class="text-xs text-warning">이 기기에선 세로 4K H.264가 떨릴 수 있습니다.</span>
+        <span class="ms-auto"><slot name="menu" /></span>
       </div>
       <p class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분<template v-if="drop"> · 놓친 프레임 {{ drop.d }} / {{ drop.t }}</template> · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
     </template>

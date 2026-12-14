@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TrashPane from './TrashPane.vue'
 import DetailScrollDebug from './DetailScrollDebug.vue'
 import WebuiAbout from './WebuiAbout.vue'
 import CompareSelect from "./OptionSelect"
@@ -41,7 +42,7 @@ const settingsTitle = ref<HTMLHeadingElement>()
 const settingsButton = ref<HTMLButtonElement>()
 let appScroll = 0
 const currentPassword=ref(''), newPassword=ref(''), confirmPassword=ref('')
-const settingsTabs = [{ key: 'security', label: '접속·보안' }, { key: 'network', label: '네트워크' }, { key: 'reddit', label: 'Reddit' }, { key: 'api', label: 'API' }, { key: 'download', label: '다운로드' }, { key: 'library', label: '라이브러리' }, { key: 'fc2', label: 'FC2' }, { key: 'db', label: 'DB' }, { key: 'logs', label: '로그' }, { key: 'cache', label: '온라인 읽기' }, { key: 'search', label: '검색' }, { key: 'debug', label: '디버그' }, { key: 'about', label: '정보' }] as const
+const settingsTabs = [{ key: 'security', label: '접속·보안' }, { key: 'network', label: '네트워크' }, { key: 'reddit', label: 'Reddit' }, { key: 'api', label: 'API' }, { key: 'download', label: '다운로드' }, { key: 'library', label: '라이브러리' }, { key: 'trash', label: '휴지통' }, { key: 'fc2', label: 'FC2' }, { key: 'db', label: 'DB' }, { key: 'logs', label: '로그' }, { key: 'cache', label: '온라인 읽기' }, { key: 'search', label: '검색' }, { key: 'debug', label: '디버그' }, { key: 'about', label: '정보' }] as const
 const section = ref<typeof settingsTabs[number]['key']>('security')
 watch(section, k => { if (settingsOpen.value && !(k === 'db' && location.hash.startsWith('#settings/db'))) history.replaceState(history.state, '', `#settings/${k}`) })
 let loading=false
@@ -197,6 +198,7 @@ onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.remove
           <Fc2Settings v-else-if="section === 'fc2'" />
           <DbSettings v-else-if="section === 'db'" />
           <WebuiAbout v-else-if="section === 'about'" />
+          <TrashPane v-else-if="section === 'trash'" />
           <div v-else-if="section === 'search'" class="search-preferences">
             <label>상세 조건 카드
               <CompareSelect v-model="filterLayout">

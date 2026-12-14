@@ -11,6 +11,8 @@ import AppSelect from './AppSelect.vue'
 import RedditThumb from './RedditThumb.vue'
 import StatusCheck from './StatusCheck.vue'
 import GalleryDetail from './GalleryDetail.vue'
+import { sendToTrash } from './trash-client'
+import TrashModeSwitch from './TrashModeSwitch.vue'
 import { loadReddit, redditStatus, redditRequest, type RedditItem, subscriberLabel, subscriberDescription, refreshRedditSubscribers, redditMediaUrl, redditPostUrl } from './reddit-client'
 const props = defineProps<{ savedOnly?: boolean; historyOnly?: boolean; searchText?: string }>()
 const emit = defineEmits<{ reading: [boolean]; 'stored-count': [number] }>()
@@ -89,12 +91,13 @@ async function deleteMedia(index: number) {
   if (!item?.stored || deleting.value) return
   deleting.value = item.id; error.value = ''
   try {
-    const saved: RedditItem = await (await redditRequest(`items/${encodeURIComponent(item.id)}/stored`, { method: 'DELETE' })).json()
-    items.value = items.value.map(value => value.id === saved.id ? saved : value)
-    readerItems.value = readerItems.value.map(value => value.id === saved.id ? { ...value, stored: false, downloaded_at: null } : value)
+    if (!await sendToTrash([{ site: 'reddit', id: item.id }], `「${item.title || 'Reddit 미디어'}」`, 'reddit')) return
+    items.value = items.value.map(value => value.id === item.id ? { ...value, stored: false, file: '', downloaded_at: null } : value)
+    readerItems.value = readerItems.value.map(value => value.id === item.id ? { ...value, stored: false, downloaded_at: null } : value)
     if (props.savedOnly) mediaReader.value?.afterMediaDeleted(index)
   } catch (e) { error.value = String(e) } finally { deleting.value = '' }
 }
+const onTrashChanged = () => { void refresh().catch(() => {}) }
 let trackingLoad = false, polling = false
 function beginLoad() { trackingLoad = true }
 const exposureSnapshot = new ExposureSnapshot(), exposureBorders = ref(new Set<string>())
@@ -217,18 +220,19 @@ async function latest() {
 }
 
 onMounted(async () => {
+  window.addEventListener('hitomi-trash-changed', onTrashChanged)
   try { await loadReddit(); if (!props.savedOnly && !props.historyOnly && redditStatus.value?.config.fresh_list) { const response=await redditRequest('open',{method:'POST'}); lastBusy=response.status===202; } await refresh(); automatic.value = !(props.savedOnly || props.historyOnly) && !/^오류:/.test(redditStatus.value?.message || ''); if (!(props.savedOnly || props.historyOnly) && !feedItems.value.length && automatic.value && !/^정지됨/.test(redditStatus.value?.message || '')) void more(true) } catch (e) { error.value = String(e) }
   if (disposed) return
   if (!(props.savedOnly || props.historyOnly)) void refreshRedditSubscribers().catch(() => {})
   timer = setInterval(async () => { if (polling || requesting.value) return; polling = true; try { await loadReddit(); const busy = !!redditStatus.value?.busy; if ((props.savedOnly || props.historyOnly) || lastBusy || busy || trackingLoad) await refresh(); lastBusy = busy } catch { automatic.value = false } finally { polling = false } }, 2000)
 })
-onUnmounted(() => { disposed = true; resetScrollGate(); clearInterval(timer); exposureObserver?.disconnect(); emit('reading', false) })
+onUnmounted(() => { window.removeEventListener('hitomi-trash-changed', onTrashChanged); disposed = true; resetScrollGate(); clearInterval(timer); exposureObserver?.disconnect(); emit('reading', false) })
 </script>
 <template>
   <section class="reddit-pane">
     <header><div><h2>{{ historyOnly ? 'Reddit 읽기 기록' : savedOnly ? 'Reddit 저장 항목' : 'Reddit' }}</h2><p v-if="!savedOnly && !historyOnly" :title="subscriberDescription(redditStatus?.config.subreddit || '')">r/{{ redditStatus?.config.subreddit }} · {{ subscriberLabel(redditStatus?.config.subreddit || '') }} · 추가 항목은 아래에 표시 · {{ feedItems.length }}개</p></div><div class="flex flex-wrap gap-2"><UButton variant="soft" :loading="refreshing" :disabled="!canRefresh()" @click="latest">목록 새로 확인</UButton><UButton v-if="!savedOnly && !historyOnly" :disabled="batchDisabled" :color="redditStatus?.busy ? 'error' : 'primary'" @click="toggleBatch">{{ batchLabel }}</UButton></div></header>
     <AppSelect v-if="!savedOnly && !historyOnly && redditStatus?.config.subreddits?.length" :model-value="redditStatus.config.subreddit" :options="redditStatus.config.subreddits.map(name => ({ value: name, label: `r/${name} · ${subscriberLabel(name)}` }))" label="서브레딧 선택" :disabled="requesting || redditStatus.busy" class="mb-4" @update:model-value="selectSubreddit" />
-    <AppSelect v-model="mediaFilter" :options="[{value:'all',label:'전체'},{value:'image',label:'사진'},{value:'video',label:'동영상'}]" label="미디어 필터" class="mb-4" />
+    <div class="flex flex-wrap items-center gap-2 mb-4"><AppSelect v-model="mediaFilter" :options="[{value:'all',label:'전체'},{value:'image',label:'사진'},{value:'video',label:'동영상'}]" label="미디어 필터" /><TrashModeSwitch v-if="savedOnly" site="reddit" /></div>
     <div class="flex flex-wrap gap-2 mb-3"><UButton v-if="failedItems.length" variant="soft" :loading="retryMany" :disabled="!!retrying || !!redditStatus?.busy || !!keeping" @click="retryVisibleFailures">실패한 미디어 {{ failedItems.length }}개 다시 불러오기</UButton><UButton v-if="!savedOnly && !historyOnly && redditStatus?.failed_downloads" variant="soft" :disabled="requesting || !!redditStatus?.busy || !!retrying || retryMany" @click="retryDownloads">다운로드 실패 {{ redditStatus.failed_downloads }}개 재시도</UButton></div>
     <p v-if="retrying" role="status">{{ retryStage }}</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="!savedOnly && !historyOnly" role="status">{{ redditStatus?.message }}</p>
@@ -270,7 +274,7 @@ onUnmounted(() => { disposed = true; resetScrollGate(); clearInterval(timer); ex
       </GalleryDetail></template>
     </UModal>
 
-    <Reader ref="mediaReader" v-if="selected !== null && readerItems.length" :book="book" :detail-open="!!detail" :detail-error="error || undefined" :media-saving="!!keeping || !!deleting || !!retrying || retryMany" @retry-media="retryMedia" @media-error="mediaFailed" @media-diagnostic="mediaDiagnostic" @keep="keep" @cancel-keep="cancelKeep" @fallback-media="fallbackMedia" @delete-media="deleteMedia" @video-exit="videoExit" @detail="showDetail" @media-shown="mediaShown" @close="close" />
+    <Reader ref="mediaReader" v-if="selected !== null && readerItems.length" :trash-action="savedOnly ? 'trash' : undefined" :book="book" :detail-open="!!detail" :detail-error="error || undefined" :media-saving="!!keeping || !!deleting || !!retrying || retryMany" @retry-media="retryMedia" @media-error="mediaFailed" @media-diagnostic="mediaDiagnostic" @keep="keep" @cancel-keep="cancelKeep" @fallback-media="fallbackMedia" @delete-media="deleteMedia" @video-exit="videoExit" @detail="showDetail" @media-shown="mediaShown" @close="close" />
   </section>
 </template>
 <style scoped>

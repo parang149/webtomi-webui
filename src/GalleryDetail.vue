@@ -8,7 +8,7 @@ import { computed } from 'vue'
 import CopyValue from './CopyValue.vue'
 import { kindColor } from './type-colors'
 import { tagClass, tagDescription, tagKey } from './tag-descriptions'
-const props = defineProps<{ title: string; cover?: string; placeholder?: string; kind?: string | null; badge?: ReadBadge | null; info: string; rating?: number | null; id?: string | number | null; fields: { name: string; values?: Iterable<string> }[]; tags?: GalleryTag[]; date?: string; uploader?: string | null; externalUrl?: string; externalLabel?: string; refreshable?: boolean; refreshing?: boolean; xmlRefresh?: boolean; xmlRefreshing?: boolean }>()
+const props = defineProps<{ title: string; cover?: string; placeholder?: string; kind?: string | null; badge?: ReadBadge | null; info: string; rating?: number | null; id?: string | number | null; fields: { name: string; values?: Iterable<string> }[]; tags?: GalleryTag[]; date?: string; uploader?: string | null; externalUrl?: string; externalLabel?: string; refreshable?: boolean; refreshing?: boolean; xmlRefresh?: boolean; xmlRefreshing?: boolean; menu?: { label: string; icon?: string; color?: string; onSelect: () => void }[] }>()
 const emit = defineEmits<{ refresh: []; refreshXml: [] }>()
 const shownFields = computed(() => props.fields.map(field => ({ name: field.name, values: [...(field.values ?? [])] })).filter(field => field.values.length))
 const prefix = (tag: Exclude<GalleryTag, string>) => tagClass(tag) === 'female' ? '♀ ' : tagClass(tag) === 'male' ? '♂ ' : ''
@@ -20,7 +20,7 @@ const prefix = (tag: Exclude<GalleryTag, string>) => tagClass(tag) === 'female' 
     <span v-else class="detail-cover format-placeholder">{{ placeholder || '표지 없음' }}</span>
     <div>
       <h2 class="detail-title">{{ title }}</h2>
-      <div v-if="kind || badge || refreshable || xmlRefresh" class="detail-badges"><UBadge v-if="kind" :color="kindColor(kind)" variant="soft">{{ kind }}</UBadge><UBadge v-if="badge" :color="badge.color" variant="soft">{{ badge.label }}</UBadge><UButton v-if="refreshable" variant="soft" color="neutral" size="xs" icon="i-lucide-refresh-cw" :loading="refreshing" class="ms-auto" @click="emit('refresh')">정보 새로고침</UButton><UButton v-if="xmlRefresh" variant="soft" color="neutral" size="xs" icon="i-lucide-refresh-cw" :loading="xmlRefreshing" class="ms-auto" title="원본 사이트 정보로 ComicInfo.xml 다시 쓰기" @click="emit('refreshXml')">XML 갱신</UButton></div>
+      <div v-if="kind || badge || refreshable || xmlRefresh || menu?.length" class="detail-badges"><UBadge v-if="kind" :color="kindColor(kind)" variant="soft">{{ kind }}</UBadge><UBadge v-if="badge" :color="badge.color" variant="soft">{{ badge.label }}</UBadge><UButton v-if="refreshable" variant="soft" color="neutral" size="xs" icon="i-lucide-refresh-cw" :loading="refreshing" class="ms-auto" @click="emit('refresh')">정보 새로고침</UButton><UButton v-if="xmlRefresh" variant="soft" color="neutral" size="xs" icon="i-lucide-refresh-cw" :loading="xmlRefreshing" class="ms-auto" title="원본 사이트 정보로 ComicInfo.xml 다시 쓰기" @click="emit('refreshXml')">XML 갱신</UButton><UDropdownMenu v-if="menu?.length" :items="menu" :content="{ align: 'end' }"><UButton variant="soft" color="neutral" size="xs" icon="i-lucide-ellipsis-vertical" aria-label="더 보기" :class="xmlRefresh ? '' : 'ms-auto'" /></UDropdownMenu></div>
       <p>{{ info }}<span v-if="rating != null" class="rating"> · ★ {{ rating }}</span></p>
       <dl>
         <template v-if="id"><dt>ID</dt><dd class="metadata-values"><CopyValue :value="String(id)" /></dd></template>
