@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { organizeJob } from './organize-job'
 import CopyValue from './CopyValue.vue'
 import LiveLog from './LiveLog.vue'
+import AccessLog from './AccessLog.vue'
 
 const props = defineProps<{ logs?: boolean }>()
 const emit = defineEmits<{ organize: [string, boolean, number] }>()
@@ -75,7 +76,7 @@ function loadLogs(next = 0) {
     page.value = next
   })
 }
-const logTab = ref<'saved' | 'live'>(localStorage.getItem('log-tab') === 'live' ? 'live' : 'saved')
+const logTab = ref<'saved' | 'live' | 'access'>((['live', 'access'] as const).find(v => v === localStorage.getItem('log-tab')) ?? 'saved')
 watch(logTab, v => localStorage.setItem('log-tab', v))
 const auto = ref(false)
 const summary = ref<{ error: number; warn: number; rateLimited: number }>()
@@ -97,8 +98,9 @@ onMounted(() => { if (props.logs) { loadLogs(); void loadSummary() } })
 <template>
   <section class="maintenance">
     <template v-if="logs">
-      <UTabs v-model="logTab" :content="false" size="sm" :items="[{ label: '저장 로그', value: 'saved' }, { label: '실시간', value: 'live' }]" />
+      <UTabs v-model="logTab" :content="false" size="sm" :items="[{ label: '저장 로그', value: 'saved' }, { label: '실시간', value: 'live' }, { label: '접속', value: 'access' }]" />
       <LiveLog v-if="logTab === 'live'" />
+      <AccessLog v-else-if="logTab === 'access'" />
       <template v-else>
       <p v-if="summary" class="text-sm">최근 1시간 · <span class="text-error">오류 {{ summary.error }}</span> · <span class="text-warning">경고 {{ summary.warn }}</span><template v-if="summary.rateLimited"> (요청 너무 많음 429: {{ summary.rateLimited }})</template></p>
       <form class="actions" @submit.prevent="loadLogs()">
