@@ -140,6 +140,23 @@ async function load(quiet = false) {
   finally { if (!quiet) loading.value = false }
 }
 onMounted(() => load())
+// 영상 장면 썸네일: 서버가 뒤에서 만드는 중이면(202) 빈칸으로 두고, 끝나면 그 카드만 다시 받음
+const thumbBad = ref(new Set<string>())
+const frames = ref<{ running: { file: string; pct: number; sec: number } | null; waiting: number; queued: number } | null>(null)
+let frameSeq = -1, frameTimer = 0
+async function framePoll() {
+  try {
+    const r = await fetch(`/api/fc2/frames?after=${Math.max(frameSeq, 0)}`)
+    if (r.ok) {
+      const v = await r.json()
+      if (frameSeq >= 0) for (const k of v.done as string[]) { thumbBad.value.delete(k); tver.value[k] = (tver.value[k] || 0) + 1 }
+      frameSeq = v.seq; frames.value = v
+    }
+  } catch { /* 다음에 다시 */ }
+  frameTimer = window.setTimeout(framePoll, frames.value && (frames.value.running || frames.value.waiting || frames.value.queued) ? 2000 : 5000)
+}
+onMounted(framePoll)
+onUnmounted(() => window.clearTimeout(frameTimer))
 // 보관함 DB가 바뀌면(작품 정보 가져오기·재수집·확장 받기·편집) 목록 자동 갱신, 연달아 오면 2.5초에 한 번
 let events: EventSource | null = null, liveTimer = 0, liveAt = 0
 function liveReload() {
@@ -382,6 +399,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>
       <USelect v-model="cmdTarget" :items="targetItems" class="w-48 ml-auto" aria-label="수집 PC" @update:open="(o: boolean) => o && loadClients()" />
     </div>
+    <p v-if="frames && (frames.running || frames.waiting || frames.queued)" class="auth-help frame-busy" role="status"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 썸네일 만드는 중<template v-if="frames.running"> · {{ frames.running.file }} · {{ frames.running.pct }}% · {{ frames.running.sec }}초</template> · 남은 작품 {{ frames.queued }}개</p>
     <p ref="listTop" class="auth-help flex flex-wrap items-center gap-2"><span>{{ visible.length.toLocaleString() }}개<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, visible.length).toLocaleString() }})</template> · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
     <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
@@ -391,7 +409,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
         <div class="fc2-row">
           <button type="button" class="fc2-open" :class="{ picked: selecting && picked.has(g.key) }" data-pull-surface @click="openCard(g)">
             <span class="thumb-col">
-              <img v-if="g.thumb" :src="bust(g.thumb)" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />
+              <img v-if="g.thumb && !thumbBad.has(g.key)" :src="bust(g.thumb)" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" @error="thumbBad.add(g.key)" />
               <span v-else class="no-thumb" aria-hidden="true">FC2</span>
               <span v-if="ratingOf(g) != null || favOf(g)" class="thumb-rating"><span><template v-if="ratingOf(g) != null">★{{ ratingOf(g) }}</template><b v-if="favOf(g)" class="fav-mark" title="즐겨찾기">♥</b></span></span>
             </span>

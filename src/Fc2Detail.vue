@@ -236,7 +236,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
       <template #body>
         <div v-if="g" ref="dBody" class="fc2-g">
           <div class="side">
-          <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="onThumb" />
+          <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="onThumb" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" />
           <div class="play-row">
             <UButton v-if="g.files.length === 1" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>
             <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(g)" :key="p.file.id" icon="i-lucide-play" :title="name(p.file.path)" @click="play(g, p.file)">{{ p.label }}</UButton></template>

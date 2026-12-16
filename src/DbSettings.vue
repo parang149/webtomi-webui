@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 설정 › DB 하위 탭(docs/db-order-plan.md): 배우 / FC2 DB모드 / DB설정, 주소 #settings/db/{actors|fc2db|setting}
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import EqualTabs from './EqualTabs.vue'
 import ActorsPane from './ActorsPane.vue'
 import Fc2DbSettings from './Fc2DbSettings.vue'
@@ -8,6 +8,13 @@ import DbOrder from './DbOrder.vue'
 import DbClean from './DbClean.vue'
 import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
 import { titleCode } from './fc2-groups'
+// 그림 없는 작품을 영상 장면으로 썸네일 자동 생성(서버 저장, 기본 끔)
+const frameThumb = ref(false)
+onMounted(async () => { try { const r = await fetch('/api/fc2/frame-thumb'); if (r.ok) frameThumb.value = !!(await r.json()).on } catch { /* 그대로 */ } })
+async function setFrameThumb(on: boolean) {
+  const r = await fetch('/api/fc2/frame-thumb', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null)
+  if (r?.ok) frameThumb.value = on
+}
 const ALL = [{ label: '배우', value: 'actors' }, { label: 'FC2 DB모드', value: 'fc2db' }, { label: 'DB설정', value: 'setting' }]
 // FC2 DB모드 탭은 DB설정의 스위치를 켰을 때만
 const SUBS = computed(() => ALL.filter(s => s.value !== 'fc2db' || fc2DbMode.value))
@@ -24,6 +31,7 @@ watch(sub, v => history.replaceState(history.state, '', `#settings/db/${v}`), { 
     <Fc2DbSettings v-else-if="sub === 'fc2db' && fc2DbMode" />
     <div v-else class="grid gap-5">
       <USwitch :model-value="fc2DbMode" label="FC2 DB모드" description="켜면 'FC2 DB모드' 탭이 생깁니다. 라이브러리에 안 보이는 폴더를 스캔해 DB를 미리 만들고 확인합니다." @update:model-value="v => setFc2DbMode(!!v)" />
+      <USwitch :model-value="frameThumb" label="그림 없는 작품 썸네일 자동 생성" description="DB 정보에 그림이 없는 작품은 영상 20% 장면으로 썸네일을 만들어 저장합니다(한 번에 하나씩). 서버에 저장." @update:model-value="v => setFrameThumb(!!v)" />
       <USwitch v-model="titleCode" label="제목 앞 품번" description="라이브러리 FC2·DB 보기에서 제목 맨 앞의 그 작품 품번을 그대로 보여 줌(끄면 뗌). 이 브라우저에만 저장." />
       <DbOrder />
       <div class="grid gap-2">
