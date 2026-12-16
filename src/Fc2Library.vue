@@ -135,6 +135,7 @@ async function load(quiet = false) {
     if (!r.ok) throw new Error('불러오지 못했습니다.')
     const d = await r.json()
     void loadActors(true)
+    libRev = typeof d.rev === 'number' ? d.rev : null
     markChanged(d.info); files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
   } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { if (!quiet) loading.value = false }
@@ -159,9 +160,23 @@ onMounted(framePoll)
 onUnmounted(() => window.clearTimeout(frameTimer))
 // 보관함 DB가 바뀌면(작품 정보 가져오기·재수집·확장 받기·편집) 목록 자동 갱신, 연달아 오면 2.5초에 한 번
 let events: EventSource | null = null, liveTimer = 0, liveAt = 0
+// 바뀐 작품만 다시 받음(순번 libRev 뒤에 바뀐 품번). 순번을 모르면 전체
+let libRev: number | null = null
+async function loadChanges() {
+  if (libRev == null) return load(true)
+  const r = await fetch(`/api/fc2/library${dq ? dq + '&' : '?'}after=${libRev}`)
+  if (!r.ok) return
+  const d = await r.json()
+  libRev = d.rev
+  if (!d.keys?.length) return
+  const next = { ...info.value }
+  for (const k of d.keys as string[]) { if (d.info?.[k]) next[k] = d.info[k]; else delete next[k] }
+  markChanged(next); info.value = next
+  void loadActors(true)
+}
 function liveReload() {
   if (liveTimer) return
-  liveTimer = window.setTimeout(async () => { liveAt = Date.now(); try { await load(true) } finally { liveTimer = 0 } }, Math.max(0, 2500 - (Date.now() - liveAt)))
+  liveTimer = window.setTimeout(async () => { liveAt = Date.now(); try { await loadChanges() } catch { /* 다음 알림 때 */ } finally { liveTimer = 0 } }, Math.max(0, 2500 - (Date.now() - liveAt)))
 }
 onMounted(() => { events = new EventSource('/api/taps/events'); events.addEventListener('vault', liveReload) })
 onUnmounted(() => { events?.close(); window.clearTimeout(liveTimer) })

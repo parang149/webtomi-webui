@@ -123,11 +123,25 @@ const pickOpen = ref(false)
 const cands = ref<Cand[]>([])
 const fileIn = ref<HTMLInputElement>()
 const candImg = (c: Cand) => c.url ? (ppThumb(c.url) || c.url) : `/api/thumb/${encodeURIComponent(c.key || '')}`
+// 사진 후보: 처음 12개, 창 아래로 스크롤하면 다음 작품 썸네일을 더 불러옴
+const candNext = ref<number | null>(null)
+let candSeen = new Set<string>(), candBusy = false, candEl: Element | null = null, candIo: IntersectionObserver | null = null
+const addCands = (list: Cand[]) => { cands.value = [...cands.value, ...list.filter(c => { const k = c.url || c.key || ''; if (!k || candSeen.has(k)) return false; candSeen.add(k); return true })] }
 async function openPick() {
-  pickOpen.value = true; cands.value = []
+  pickOpen.value = true; cands.value = []; candSeen = new Set(); candNext.value = null
   const r = await actorApi(`/api/actors/${props.id}/photos`)
   const more = (results.value || []).flatMap((x: any) => (x.images || []).map((u: string) => ({ src: `MetaTube ${x.provider} · ${x.name}`, url: u })))
-  const seen = new Set<string>(); cands.value = [...(r.ok ? r.data.cands : []), ...more].filter((c: Cand) => { const k = c.url || c.key || ''; if (!k || seen.has(k)) return false; seen.add(k); return true })
+  addCands([...(r.ok ? r.data.cands : []), ...more]); candNext.value = r.ok ? r.data.next ?? null : null
+}
+async function moreCands() {
+  if (candBusy || candNext.value == null || !pickOpen.value) return
+  candBusy = true
+  try { const r = await actorApi(`/api/actors/${props.id}/photos?offset=${candNext.value}`); if (r.ok) { addCands(r.data.cands); candNext.value = r.data.next ?? null } else candNext.value = null }
+  finally { candBusy = false; if (candEl && candIo) { candIo.unobserve(candEl); candIo.observe(candEl) } } // 아직 보이면 또 불러옴
+}
+const candEnd = (el: any) => {
+  candIo?.disconnect(); candIo = null; candEl = el instanceof Element ? el : null
+  if (candEl) { candIo = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void moreCands() }, { rootMargin: '300px' }); candIo.observe(candEl) }
 }
 async function pick(c: Cand) {
   const r = await run('pick', `/api/actors/${props.id}/photo/pick`, 'POST', { url: c.url, key: c.key })
@@ -349,6 +363,7 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
           <small class="text-muted">{{ c.src }}</small>
         </button>
       </div>
+      <div v-if="candNext != null" :ref="candEnd" class="py-3 text-center text-sm text-muted">더 불러오는 중…</div>
     </template>
   </UModal>
   <UModal :open="big && !!a?.photo" :title="a?.name || ''" :ui="{ content: 'sm:max-w-3xl' }" @update:open="v => { if (!v) big = false }">
