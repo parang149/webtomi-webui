@@ -8,6 +8,7 @@ import DbOrder from './DbOrder.vue'
 import DbClean from './DbClean.vue'
 import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
 import { titleCode } from './fc2-groups'
+import { onLive, coalesce } from './live'
 // 그림 없는 작품을 영상 장면으로 썸네일 자동 생성(서버 저장, 기본 끔)
 const frameThumb = ref(false)
 onMounted(async () => { try { const r = await fetch('/api/fc2/frame-thumb'); if (r.ok) frameThumb.value = !!(await r.json()).on } catch { /* 그대로 */ } })
@@ -15,6 +16,17 @@ async function setFrameThumb(on: boolean) {
   const r = await fetch('/api/fc2/frame-thumb', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null)
   if (r?.ok) frameThumb.value = on
 }
+// 대표 썸네일 미리 받기(파일 있는 작품 중 썸네일이 없거나 새 후보가 있는 것, 하나씩)
+type TQ = { running: boolean; left: number; total: number; done: number; saved: number; failed: number }
+const tq = ref<TQ | null>(null)
+const tqLoad = async () => { const r = await fetch('/api/thumbs/prefetch').catch(() => null); if (r?.ok) tq.value = await r.json() }
+async function tqStart(stop = false) {
+  const r = await fetch(stop ? '/api/thumbs/prefetch/stop' : '/api/thumbs/prefetch', { method: 'POST' }).catch(() => null)
+  if (r?.ok) tq.value = await r.json()
+}
+onMounted(tqLoad)
+onLive('thumbjob', coalesce(tqLoad))
+onLive('sync', coalesce(tqLoad))
 const ALL = [{ label: '배우', value: 'actors' }, { label: 'FC2 DB모드', value: 'fc2db' }, { label: 'DB설정', value: 'setting' }]
 // FC2 DB모드 탭은 DB설정의 스위치를 켰을 때만
 const SUBS = computed(() => ALL.filter(s => s.value !== 'fc2db' || fc2DbMode.value))
@@ -32,6 +44,12 @@ watch(sub, v => history.replaceState(history.state, '', `#settings/db/${v}`), { 
     <div v-else class="grid gap-5">
       <USwitch :model-value="fc2DbMode" label="FC2 DB모드" description="켜면 'FC2 DB모드' 탭이 생깁니다. 라이브러리에 안 보이는 폴더를 스캔해 DB를 미리 만들고 확인합니다." @update:model-value="v => setFc2DbMode(!!v)" />
       <USwitch :model-value="frameThumb" label="그림 없는 작품 썸네일 자동 생성" description="DB 정보에 그림이 없는 작품은 영상 20% 장면으로 썸네일을 만들어 저장합니다(한 번에 하나씩). 서버에 저장." @update:model-value="v => setFrameThumb(!!v)" />
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <UButton v-if="!tq?.running" size="sm" color="neutral" variant="soft" icon="i-lucide-image-down" label="썸네일 미리 받기" @click="tqStart()" />
+        <UButton v-else size="sm" color="error" variant="soft" icon="i-lucide-square" label="정지" @click="tqStart(true)" />
+        <span v-if="tq && tq.total" class="text-muted">작품 {{ tq.done }} / {{ tq.total }} · 저장 {{ tq.saved }} · 실패 {{ tq.failed }}</span>
+        <span v-else class="text-muted">썸네일이 없거나 더 큰 후보가 생긴 작품의 대표 썸네일을 하나씩 받아 둡니다.</span>
+      </div>
       <USwitch v-model="titleCode" label="제목 앞 품번" description="라이브러리 FC2·DB 보기에서 제목 맨 앞의 그 작품 품번을 그대로 보여 줌(끄면 뗌). 이 브라우저에만 저장." />
       <DbOrder />
       <div class="grid gap-2">

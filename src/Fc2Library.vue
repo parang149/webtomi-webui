@@ -167,6 +167,7 @@ async function loadChanges() {
   const d = await r.json()
   libRev = d.rev
   if (!d.keys?.length) return
+  for (const k of (d.thumbs || []) as string[]) hasThumb.value.add(k)
   const next = { ...info.value }
   for (const k of d.keys as string[]) { if (d.info?.[k]) next[k] = d.info[k]; else delete next[k] }
   markChanged(next); info.value = next
