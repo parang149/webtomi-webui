@@ -135,7 +135,7 @@ async function load(quiet = false) {
     if (!r.ok) throw new Error('불러오지 못했습니다.')
     const d = await r.json()
     void loadActors(true)
-    libRev = typeof d.rev === 'number' ? d.rev : null
+    libRev = typeof d.rev === 'number' ? d.rev : null; hasThumb.value = new Set(d.thumbs || [])
     markChanged(d.info); files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
   } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { if (!quiet) loading.value = false }
@@ -150,7 +150,7 @@ async function framePoll() {
     const r = await fetch(`/api/fc2/frames?after=${Math.max(frameSeq, 0)}`)
     if (r.ok) {
       const v = await r.json()
-      if (frameSeq >= 0) for (const k of v.done as string[]) { thumbBad.value.delete(k); tver.value[k] = (tver.value[k] || 0) + 1 }
+      if (frameSeq >= 0) for (const k of v.done as string[]) { thumbBad.value.delete(k); hasThumb.value.add(k); tver.value[k] = (tver.value[k] || 0) + 1 }
       frameSeq = v.seq; frames.value = v
     }
   } catch { /* 다음에 다시 */ }
@@ -305,11 +305,14 @@ const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javten
 // paipancon에서 받음: 정보 출처·빈 칸 출처
 const ppHidden = (g: Group) => !!g.info?.fc2?.actorsHidden && !g.info.fc2.actors?.length
 const fromPp = (g: Group) => { const f = g.info?.fc2; return !!f && (f.source === 'paipancon' || !!f.filledFrom?.includes('paipancon')) }
-const counts = computed(() => ({ all: groups.value.length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, pp: groups.value.filter(fromPp).length, pphide: groups.value.filter(ppHidden).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
+// 대표 썸네일이 서버에 저장 안 된 작품(카드 회색 빈칸)
+const hasThumb = ref(new Set<string>())
+const noThumb = (g: Group) => !hasThumb.value.has(g.key) || thumbBad.value.has(g.key)
+const counts = computed(() => ({ all: groups.value.length, nothumb: groups.value.filter(noThumb).length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, pp: groups.value.filter(fromPp).length, pphide: groups.value.filter(ppHidden).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
   ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
 const kinds = computed(() => [
   { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo },
+  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'nothumb', label: '썸네일 없음', n: counts.value.nothumb },
   { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
   ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
 ].map(k => ({ value: k.value, label: k.label, suffix: k.n.toLocaleString() })))
@@ -341,7 +344,7 @@ const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
   return groups.value.filter(g => (root.value === 'all' || g.files.some(f => f.root === root.value)) && (site.value === 'all' || g.site === site.value)
-    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : kind.value === 'pphide' ? ppHidden(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
+    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : kind.value === 'pphide' ? ppHidden(g) : kind.value === 'nothumb' ? noThumb(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
 // 최저 별점(docs/rating-filter-plan.md)

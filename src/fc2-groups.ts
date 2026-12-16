@@ -73,7 +73,7 @@ export function copyText(text: string, what: string, toast: { add: (t: any) => v
     let ok = false
     try { await navigator.clipboard.writeText(text); ok = true } catch {
       const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;opacity:0;top:0;left:0'
-      ;(document.querySelector('[role=dialog]') || document.body).append(t); t.focus(); t.select(); t.setSelectionRange(0, text.length)
+      ;(document.activeElement?.closest('[role=dialog]') || [...document.querySelectorAll('[role=dialog]')].pop() || document.body).append(t); t.focus(); t.select(); t.setSelectionRange(0, text.length)
       try { ok = document.execCommand('copy') } catch { ok = false }
       t.remove()
     }
