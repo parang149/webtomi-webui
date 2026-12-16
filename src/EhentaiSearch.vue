@@ -18,6 +18,7 @@ import { kindColor } from './type-colors'
 import CompareSelect from "./OptionSelect"
 import { notify } from './notifications'
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { coalesce, onLive } from './live'
 import CopyValue from './CopyValue.vue'
 import { scrollToSearchResults } from './search-scroll'
 import ViewToggle from './ViewToggle.vue'
@@ -96,7 +97,10 @@ watch(() => props.detailItem, () => {
   opening.value = false
   readerError.value = ''
 })
+// 받기 진행: 실시간 알림(downloads)으로 다시 읽음
+const offDl = onLive('downloads', coalesce(() => { if (Object.values(downloadStatus.value).some(status => activeStatuses.includes(status))) return refreshDownloads() }))
 onUnmounted(() => {
+  offDl()
   readerRequest?.abort()
   disposed = true
   clearTimeout(downloadTimer)
@@ -180,9 +184,6 @@ async function refreshDownloads() {
   } catch { /* A later poll retries the connection. */ }
   finally {
     polling = false
-    if (!disposed && Object.values(downloadStatus.value).some(status => activeStatuses.includes(status))) {
-      downloadTimer = setTimeout(refreshDownloads, 2000)
-    }
   }
 }
 // 선택 모드: 고른 작품(토큰 필요해 항목째 보관)은 페이지를 넘겨도 유지, 한 번에 받기
@@ -284,7 +285,7 @@ async function search(cursor?: number, previous = false) {
     <h2 id="ehentai-heading">E-Hentai 검색</h2>
     <form class="eh-form" @submit.prevent="search()">
       <label class="keyword">검색어
-        <UInput v-model="query" type="search" maxlength="200" placeholder="제목 또는 태그" />
+        <UInput v-model="query" type="search" maxlength="200" placeholder="제목 또는 태그"><template v-if="query" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="query = ''" /></template></UInput>
       </label>
       <label>최저 별점
         <CompareSelect v-model="minimumRating">

@@ -104,7 +104,7 @@ onMounted(() => { if (props.logs) { loadLogs(); void loadSummary() } })
       <template v-else>
       <p v-if="summary" class="text-sm">최근 1시간 · <span class="text-error">오류 {{ summary.error }}</span> · <span class="text-warning">경고 {{ summary.warn }}</span><template v-if="summary.rateLimited"> (요청 너무 많음 429: {{ summary.rateLimited }})</template></p>
       <form class="actions" @submit.prevent="loadLogs()">
-        <label>검색어 <UInput v-model="filters.q" type="search" maxlength="200" placeholder="메시지, 작품 ID, 경로" />
+        <label>검색어 <UInput v-model="filters.q" type="search" maxlength="200" placeholder="메시지, 작품 ID, 경로"><template v-if="filters.q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="filters.q = ''" /></template></UInput>
 </label>
         <label>영역 <CompareSelect v-model="filters.kind"><option value="">전체</option><option v-for="a in AREAS" :key="a">{{ a }}</option></CompareSelect></label>
         <label>결과 <CompareSelect v-model="filters.status"><option value="">전체</option><option>오류</option><option>경고</option><option>정보</option><option>완료</option><option>건너뜀</option><option>진행 중</option></CompareSelect></label>
@@ -160,7 +160,7 @@ onMounted(() => { if (props.logs) { loadLogs(); void loadSummary() } })
       <div v-if="preview">
         <p>이동 {{ preview.eligible }}개 · 건너뜀 {{ preview.skipped }}개</p>
         <div class="actions">
-          <label>파일명 또는 작품 ID <UInput v-model="previewQuery" type="search" @input="previewPage = 0" />
+          <label>파일명 또는 작품 ID <UInput v-model="previewQuery" type="search" @input="previewPage = 0"><template v-if="previewQuery" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="previewQuery = ''; previewPage = 0" /></template></UInput>
 </label>
           <label>상태 <CompareSelect v-model="previewFilter" @change="previewPage = 0">
             <option value="all">전체</option><option value="eligible">이동 대상</option><option value="skipped">건너뜀</option>

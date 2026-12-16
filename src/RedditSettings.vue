@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { coalesce, onLive } from './live'
 import { onMounted, onUnmounted, ref } from 'vue'
 import RedditSubreddits from './RedditSubreddits.vue'
 import { loadReddit, redditStatus, redditRequest, refreshRedditSubscribers } from './reddit-client'
@@ -7,7 +8,9 @@ const showTitles = ref(true), batchSize = ref(30)
 const mode = ref<'download' | 'online'>('download')
 const subreddits = ref<string[]>([])
 const enabled = ref(false), subreddit = ref(''), allMedia = ref(false), busy = ref(false), error = ref('')
-let timer: ReturnType<typeof setInterval> | undefined
+// 실시간 알림(reddit)으로만 다시 읽음
+let offs: (() => void)[] = []
+const live = coalesce(() => loadReddit())
 async function load() { await loadReddit(); const c = redditStatus.value!.config; freshList.value = c.fresh_list ?? true; redgifsOriginal.value = c.redgifs_original ?? false; enabled.value = c.enabled; subreddit.value = c.subreddit; subreddits.value = c.subreddits?.length ? [...c.subreddits] : c.subreddit ? [c.subreddit] : []; allMedia.value = c.all_media; showTitles.value = c.show_titles ?? true; mode.value = c.mode ?? 'download'; batchSize.value = c.batch_size ?? 30 }
 async function run(task: () => Promise<void>) { if (busy.value) return; busy.value = true; error.value = ''; try { await task() } catch (e) { error.value = String(e) } finally { busy.value = false } }
 async function save() { if (!Number.isInteger(batchSize.value) || batchSize.value < 1 || batchSize.value > 50) throw new Error('불러올 개수는 1~50 사이 정수로 입력하세요.'); await redditRequest('status', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: enabled.value, subreddit: subreddits.value.includes(subreddit.value) ? subreddit.value : subreddits.value[0] || '', subreddits: subreddits.value, all_media: allMedia.value, show_titles: showTitles.value, mode: mode.value, redgifs_original: redgifsOriginal.value, fresh_list: freshList.value, batch_size: batchSize.value, request_interval: redditStatus.value?.config.request_interval ?? 3 }) }); await load() }
@@ -16,8 +19,8 @@ async function upload(event: Event) {
   if (!file) return
   await run(async () => { if (file.size > 1024 * 1024) throw new Error('쿠키 파일은 최대 1MB입니다.'); await redditRequest('cookies', { method: 'POST', body: file }); await loadReddit() }); input.value = ''
 }
-onMounted(() => { void run(async () => { await load(); void refreshRedditSubscribers().catch(() => {}) }); timer = setInterval(() => { void loadReddit().catch(() => {}) }, 2000) })
-onUnmounted(() => clearInterval(timer))
+onMounted(() => { void run(async () => { await load(); void refreshRedditSubscribers().catch(() => {}) }); offs = [onLive('reddit', live), onLive('sync', live)] })
+onUnmounted(() => { for (const f of offs) f() })
 </script>
 <template>
   <section class="reddit-settings">

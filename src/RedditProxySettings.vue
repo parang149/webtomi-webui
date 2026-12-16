@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onLive } from './live'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { loadReddit, redditRequest, redditStatus, type ProxyTargets } from './reddit-client'
 const props = defineProps<{ splitTls?: boolean }>()
@@ -10,7 +11,8 @@ const busy = ref(false), message = ref('')
 type Health = { state: string; ip?: string; checked_at?: number; error?: string; active: number; last_media_error?: string }
 const health = ref<Health>(), statusError = ref('')
 const labels: Record<string,string> = { off: '꺼짐', checking: '확인 중', connected: '연결 정상', failed: '연결 실패', stale: '확인 지연' }
-let timer: ReturnType<typeof setInterval> | undefined, polling = false, disposed = false
+// 연결 상태: 실시간 알림(rproxy)이 올 때만 다시 읽음
+let offs: (() => void)[] = [], polling = false, disposed = false
 async function poll() {
   if (polling || disposed) return
   polling = true
@@ -37,8 +39,8 @@ async function save(test = false) {
     } else message.value = '프록시 설정 저장 완료. 열린 뷰어를 닫고 다시 열면 적용됩니다.'
   } catch (e) { message.value = String(e) } finally { await poll(); busy.value = false }
 }
-onMounted(async () => { try { await loadReddit(); if (!disposed) load() } catch (e) { message.value = String(e) } await poll(); if (!disposed) timer = setInterval(poll, 2000) })
-onUnmounted(() => { disposed = true; clearInterval(timer) })
+onMounted(async () => { try { await loadReddit(); if (!disposed) load() } catch (e) { message.value = String(e) } await poll(); if (!disposed) offs = [onLive('rproxy', poll), onLive('sync', poll)] })
+onUnmounted(() => { disposed = true; for (const f of offs) f() })
 </script>
 <template>
   <fieldset class="reddit-proxy" :disabled="busy || redditStatus?.busy || redditStatus?.installing || redditStatus?.subscribers_refreshing">

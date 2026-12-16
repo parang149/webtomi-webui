@@ -6,3 +6,6 @@
 .filter-grid>*{width:100%;min-width:0}
 .filter-col{display:grid;gap:6px;min-width:0}
 @media (max-width:639px){.filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* 검색칸: 브라우저 기본 지우기(×) 대신 직접 넣은 X 버튼만 */
+input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display:none}

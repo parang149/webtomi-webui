@@ -327,7 +327,7 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
           <h3 class="font-bold">작품 · 라이브러리 {{ works.filter(w => !w.db).length }}<template v-if="works.some(w => w.db)"> · DB {{ works.filter(w => w.db).length }}</template><template v-if="a.info?.fc2dbWorks"> · 라이브러리에 없음(FC2DB) {{ missing.length }}</template></h3>
           <div class="works">
             <button v-for="w in works" :key="w.key" type="button" class="work" @click="emit('open', w.key, w.db)">
-              <img v-if="w.thumb" :src="w.thumb" alt="" loading="lazy" referrerpolicy="no-referrer" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" /><span v-else class="nothumb" />
+              <img v-if="w.thumb" :src="w.thumb" alt="" loading="lazy" referrerpolicy="no-referrer" @load="(e: Event) => ((e.target as HTMLImageElement).style.visibility = '')" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" /><span v-else class="nothumb" />
               <span class="t"><small v-if="w.db" class="dbb">DB</small>{{ w.title }}</span>
             </button>
             <a v-for="w in missing" :key="'m' + w.code" :href="`https://fc2db.net/work/${w.code}/`" target="_blank" rel="noreferrer noopener" class="work missing" :title="`라이브러리에 없음 · FC2-PPV-${w.code}`">

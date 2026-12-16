@@ -5,6 +5,7 @@ import SortSelect from './SortSelect.vue'
 import FavSelect from './FavSelect.vue'
 import ActorDetail from './ActorDetail.vue'
 import Fc2Detail from './Fc2Detail.vue'
+import { coalesce, onLive } from './live'
 import { mergeWorks, toWorks, type Work } from './actor-works'
 import { fetchLib, type Group, type LibData } from './fc2-groups'
 import { fc2DbMode, loadFc2DbMode } from './fc2-db-mode'
@@ -69,6 +70,12 @@ async function loadWorks() { const [l, d] = await Promise.all([fetchLib(false), 
 let worksLoaded = false
 watch(openId, v => { if (v != null && !worksLoaded) { worksLoaded = true; void loadWorks() } }, { immediate: true })
 watch(fc2DbMode, () => { if (worksLoaded) void loadWorks() })
+// 썸네일 바뀜 실시간 알림: 그 작품 썸네일 주소에 번호를 붙여 다시 받게(배우 상세 작품 칸·작품 상세창)
+const tver = ref<Record<string, number>>({})
+const bust = (u: string) => { if (!u.startsWith('/api/thumb/')) return u; const k = decodeURIComponent(u.slice(11).split('?')[0]); return tver.value[k] ? `${u}${u.includes('?') ? '&' : '?'}t=${tver.value[k]}` : u }
+let offThumb = () => {}
+onMounted(() => { offThumb = onLive('thumb', d => { try { const k = JSON.parse(d).key; tver.value = { ...tver.value, [k]: (tver.value[k] || 0) + 1 } } catch { /* 무시 */ } }) })
+onUnmounted(() => offThumb())
 onMounted(async () => {
   // 배우 표·DB 모드 값을 먼저 받아야 예명→대표 이름 묶기·DB 폴더 작품 읽기가 맞음
   await Promise.all([loadActors(true), loadFc2DbMode()])
@@ -126,12 +133,14 @@ const ask = ref(false)
 const askPicked = ref(false)
 const refetch = ref(false)
 let jobTimer = 0
-onUnmounted(() => clearTimeout(jobTimer))
+let offJob = () => {}
+onMounted(() => { offJob = onLive('actorjob', coalesce(jobPoll)) }) // 배우 정보 가져오기 진행: 실시간 알림으로
+onUnmounted(() => { clearTimeout(jobTimer); offJob() })
 async function jobPoll() {
   clearTimeout(jobTimer)
   const was = job.value?.running
   try { const r = await fetch('/api/actors/fetch'); if (r.ok) job.value = await r.json() } catch { /* 무시 */ }
-  if (job.value?.running) { jobShown.value = true; jobTimer = window.setTimeout(jobPoll, 2000) }
+  if (job.value?.running) jobShown.value = true
   else if (was) { await loadActors(true); toast.add({ title: `배우 정보 가져오기 끝 · 가져옴 ${job.value?.ok || 0} · 못 찾음 ${job.value?.missing || 0} · 실패 ${job.value?.failed || 0}`, description: job.value?.note || undefined, color: job.value?.note ? 'warning' : 'success', duration: 6000 }) }
 }
 async function startFetch() {
@@ -148,7 +157,7 @@ const pageItems = computed(() => list.value.slice((page.value - 1) * pageSize.va
 watch([pageCount, loading], ([n]) => { if (!loading.value && page.value > n) page.value = n })
 const actorNav = computed(() => { const i = list.value.findIndex(x => x.id === openId.value); return i >= 0 ? { index: i, total: list.value.length } : null })
 function closeDetail() { const i = list.value.findIndex(x => x.id === openId.value); if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1; openId.value = null; editNew.value = false }
-const detailWorks = computed(() => { const a = actors.value.find(x => x.id === openId.value); return a ? works.value.filter(w => w.names.includes(a.name)).map(w => ({ key: w.key, code: w.key, title: w.title, thumb: w.thumb, db: w.db })) : [] })
+const detailWorks = computed(() => { const a = actors.value.find(x => x.id === openId.value); return a ? works.value.filter(w => w.names.includes(a.name)).map(w => ({ key: w.key, code: w.key, title: w.title, thumb: w.thumb && bust(w.thumb), db: w.db })) : [] })
 const pick = (id: number) => { picked.value = picked.value.includes(id) ? picked.value.filter(x => x !== id) : [...picked.value, id] }
 async function merge() {
   const sel = actors.value.filter(a => picked.value.includes(a.id)).sort((x, y) => (count.value.get(y.name) || 0) - (count.value.get(x.name) || 0))
@@ -174,7 +183,7 @@ async function create() {
     <p class="text-sm text-muted">출연자 이름마다 배우가 자동으로 생깁니다. 같은 사람은 합치면 다른 이름이 예명으로 들어가고, 라이브러리 필터·상세에서 한 사람으로 보입니다.</p>
     <UTabs v-model="view" :content="false" size="sm" :items="[{ label: `전체 ${actors.filter(a => !a.ignored).length}`, value: 'all' }, { label: `확인 필요 ${warnN}`, value: 'warn' }, { label: '즐겨찾기', value: 'fav' }, { label: '숨김·묶음', value: 'hidden' }]" />
     <div class="flex flex-wrap gap-2 items-center">
-      <UInput v-model="q" icon="i-lucide-search" placeholder="이름·예명 검색" class="w-[22rem] max-w-full" />
+      <UInput v-model="q" icon="i-lucide-search" placeholder="이름·예명 검색" class="w-[22rem] max-w-full"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
       <ViewToggle v-model="layout" label="배우 보기 방식" />
     </div>
     <FilterFold storage-key="actor-filter-open" :active="activeN">
@@ -251,7 +260,7 @@ async function create() {
       </template>
     </UModal>
     <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" :nav="work ? null : actorNav" @tag="t => { tagSel = [t]; closeDetail() }" @close="closeDetail" @open="openWork" @step="d => { const n = list[(actorNav?.index ?? -1) + d]; if (n) { editNew = false; openId = n.id } }" />
-    <Fc2Detail :group="work" :views="(workDb ? libs.d : libs.l)?.watch || {}" :items="Object.values((workDb ? libs.d : libs.l)?.info || {}).map(x => x.item).filter(Boolean)" @close="work = undefined" @actor="id => { work = undefined; openId = id }" @changed="workChanged" @watched="(k, w) => { const x = workDb ? libs.d : libs.l; if (x) x.watch = { ...x.watch, [k]: w } }" />
+    <Fc2Detail :thumb-src="bust" :group="work" :views="(workDb ? libs.d : libs.l)?.watch || {}" :items="Object.values((workDb ? libs.d : libs.l)?.info || {}).map(x => x.item).filter(Boolean)" @close="work = undefined" @actor="id => { work = undefined; openId = id }" @changed="workChanged" @watched="(k, w) => { const x = workDb ? libs.d : libs.l; if (x) x.watch = { ...x.watch, [k]: w } }" />
   </section>
 </template>
 

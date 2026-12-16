@@ -48,7 +48,7 @@ onUnmounted(() => es?.close())
     <div class="flex flex-wrap gap-2 items-center">
       <USelect v-model="area" :items="areas" class="w-36" aria-label="영역" />
       <USelect v-model="level" :items="LEVELS" class="w-32" aria-label="단계" />
-      <UInput v-model="q" icon="i-lucide-search" placeholder="글자 찾기" class="flex-1 min-w-40" />
+      <UInput v-model="q" icon="i-lucide-search" placeholder="글자 찾기" class="flex-1 min-w-40"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
       <UButton size="sm" variant="soft" color="neutral" :icon="paused ? 'i-lucide-play' : 'i-lucide-pause'" @click="paused ? resume() : (paused = true)">{{ paused ? `계속 (${held.length}줄 쌓임)` : '일시정지' }}</UButton>
       <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-arrow-down-to-line" :disabled="follow" @click="toBottom">맨 아래로</UButton>
       <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-eraser" @click="lines = []; held = []">지우기</UButton>

@@ -2,6 +2,7 @@
 import { watch } from 'vue'
 import { onMounted, onUnmounted } from 'vue'
 import { activeToasts, notify } from './notifications'
+import { coalesce, onLive } from './live'
 
 const toast = useToast()
 {
@@ -16,7 +17,6 @@ const toast = useToast()
 
 type Job = { source?: string; id: number; title: string; status: string }
 let previous: Map<string, string> | undefined
-let timer: ReturnType<typeof setTimeout>
 let stopped = false
 
 async function poll() {
@@ -36,15 +36,13 @@ async function poll() {
     previous = current
   } catch {
     // Keep the last successful snapshot across connection interruptions.
-  } finally {
-    if (!stopped) timer = setTimeout(poll, 2000)
   }
 }
-
-onMounted(() => {
-  void poll()
-})
-onUnmounted(() => { stopped = true; clearTimeout(timer); activeToasts.value = [] })
+// 받기 작업이 바뀌었다는 실시간 알림이 올 때만 다시 읽음(주기적으로 묻지 않음)
+const refresh = coalesce(poll)
+let offs: (() => void)[] = []
+onMounted(() => { void refresh(); offs = [onLive('downloads', refresh), onLive('sync', refresh)] })
+onUnmounted(() => { stopped = true; for (const f of offs) f(); activeToasts.value = [] })
 </script>
 
 <template><!-- Toasts render through UApp. --></template>

@@ -5,6 +5,7 @@ import { nextTick, computed, onMounted, onUnmounted, ref } from 'vue'
 import { ehentaiCover } from './ehentai-cover'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
 import SourceTabs from './SourceTabs.vue'
+import { coalesce, onLive } from './live'
 
 const props = defineProps<{ localCovers: ReadonlyMap<string, string> }>()
 const emit = defineEmits<{ libraryChanged: []; read: [Job] }>()
@@ -44,7 +45,6 @@ const visibleJobs = computed(() => {
   ]
 })
 const labels: Record<string, string> = { queued: '대기 중', downloading: '다운로드 중', finalizing: '저장 마무리 중', pausing: '일시정지 중', paused: '일시정지', cancelling: '취소 중', cancelled: '취소됨', completed: '완료', failed: '실패', interrupted: '중단됨' }
-let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 let revision = 0
 async function refresh() {
@@ -65,7 +65,6 @@ async function refresh() {
   } catch {
     if (requestedRevision === revision) error.value = '다운로드 상태를 불러오지 못했습니다.'
   }
-  finally { if (!disposed) timer = setTimeout(refresh, 2000) }
 }
 const jobKey = (job: Job) => `${job.source || 'hitomi'}:${job.id}`
 function toggleCard(job: Job) {
@@ -151,8 +150,11 @@ async function clearFinished() {
   } catch { error.value = '완료·취소 작업을 제거하지 못했습니다.' }
   finally { pending.value = false }
 }
-onMounted(refresh)
-onUnmounted(() => { disposed = true; clearTimeout(timer) })
+// 받기 작업이 바뀌었다는 실시간 알림이 올 때만 다시 읽음(주기적으로 묻지 않음)
+const liveRefresh = coalesce(() => { if (!disposed) return refresh() })
+let offs: (() => void)[] = []
+onMounted(() => { void refresh(); offs = [onLive('downloads', liveRefresh), onLive('sync', liveRefresh)] })
+onUnmounted(() => { disposed = true; for (const f of offs) f() })
 </script>
 <template>
   <section><h2>다운로드</h2><p v-if="error" role="alert">{{ error }}</p><p v-if="!jobs.length">다운로드 작업이 없습니다.</p>

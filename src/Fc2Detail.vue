@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // FC2 작품 상세창(docs/fc2-detail-split-plan.md): 라이브러리·DB 보기·설정 › DB 배우 탭 공용. 재생 창·편집 창 포함
+import { coalesce, onLive } from './live'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { codeFields, urlTitleOf, fmtDuration, ppThumb, srcOf, SRC_COLOR, tagSrc } from './code'
 import ItemEditor from './ItemEditor.vue'
@@ -194,17 +195,19 @@ async function detailFetch(site: string) {
   dBusy.value = site
   const poll = async () => {
     const b = await fetch('/api/vault-batch').then(r => r.ok ? r.json() : null).catch(() => null)
-    if (b?.running && b.id === d.id) { bTimer = window.setTimeout(poll, 2000); return }
-    dBusy.value = ''
+    if (b?.running && b.id === d.id) return // 다음 jobs 알림 때
+    offBatch(); dBusy.value = ''
     if (b && b.id === d.id) {
       localStorage.setItem('fc2-batch-seen', b.id)
       toast.add({ title: `${SITE_NAME[site]}에서 받기 끝 · 받음 ${b.ok} · 없음 ${b.missing} · 실패 ${b.error}${b.message ? ` · ${b.message}` : ''}`, color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
     }
     emit('changed')
   }
+  offBatch(); offBatch = onLive('jobs', coalesce(poll))
   bTimer = window.setTimeout(poll, 1000)
 }
-onUnmounted(() => window.clearTimeout(bTimer))
+let offBatch = () => {}
+onUnmounted(() => { window.clearTimeout(bTimer); offBatch() })
 
 // 넘기기: 스크롤 위치(설정 › 디버그 fc2-detail-scroll keep이면 유지)
 const dBody = ref<HTMLElement>()
@@ -236,7 +239,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
       <template #body>
         <div v-if="g" ref="dBody" class="fc2-g">
           <div class="side">
-          <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="onThumb" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" />
+          <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="(e: Event) => { (e.target as HTMLImageElement).style.visibility = ''; onThumb() }" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" />
           <div class="play-row">
             <UButton v-if="g.files.length === 1" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>
             <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(g)" :key="p.file.id" icon="i-lucide-play" :title="name(p.file.path)" @click="play(g, p.file)">{{ p.label }}</UButton></template>
@@ -277,10 +280,8 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
           <dl class="sub">
             <template v-if="g.info?.fc2?.hold"><dt>FC2 정보</dt><dd>보류 (fc2db·FC2 모두 없음)</dd></template>
             <template v-else-if="g.code && g.site === 'fc2' && !g.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
-            <template v-if="g.code && g.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(g.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(g.code)" target="_blank" rel="noreferrer noopener">FC2</a> · <a :href="ppPage(g.code)" target="_blank" rel="noreferrer noopener">paipancon 새창에서 열기</a></dd></template>
+            <template v-if="g.code && g.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(g.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(g.code)" target="_blank" rel="noreferrer noopener">FC2</a> · <a :href="ppPage(g.code)" target="_blank" rel="noreferrer noopener">paipancon</a> · <a :href="g.info?.fc2?.javtenUrl || `https://javten.com/search?kw=${g.code}`" target="_blank" rel="noreferrer noopener" :title="g.info?.fc2?.javtenUrl ? 'FC2HUB 작품 페이지' : 'FC2HUB 품번 검색'">FC2HUB</a> · <a :href="supjavUrls(g)[0] || `https://supjav.com/ja/?s=${g.code}`" target="_blank" rel="noreferrer noopener" :title="supjavUrls(g)[0] ? 'supjav 글' : 'supjav 품번 검색'">supjav</a></dd></template>
             <template v-if="g.info?.fc2"><dt>출처 색</dt><dd class="flex flex-wrap items-center gap-1 text-xs"><UBadge v-for="(c, k) in SRC_COLOR" :key="k" size="sm" variant="soft" :color="(c.color as any)">{{ c.label }}</UBadge><UBadge size="sm" variant="outline" color="neutral">직접 넣음</UBadge><span class="text-muted">· 점 = 그 이름을 준 출처(여럿일 때)</span></dd></template>
-            <template v-if="g.info?.fc2?.javtenUrl"><dt>FC2HUB</dt><dd><a :href="g.info.fc2.javtenUrl" target="_blank" rel="noreferrer noopener" :title="g.info.fc2.javtenUrl">새 탭에서 열기</a></dd></template>
-            <template v-if="supjavUrls(g).length"><dt>supjav</dt><dd><a v-for="(u, ui) in supjavUrls(g)" :key="u" :href="u" target="_blank" rel="noreferrer noopener" :title="u" class="mr-3">{{ supjavUrls(g).length > 1 ? `열기 ${ui + 1}` : '새 탭에서 열기' }}</a></dd></template>
             <dt>파일</dt><dd><div v-for="f in g.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }}<small v-if="f.manual" class="text-muted"> (품번 직접 지정)</small> · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
           <div class="flex flex-wrap gap-2">

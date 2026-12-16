@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // FC2 영상 폴더(docs/fc2-files-plan.md 1단계): 서버가 읽기만 하는 폴더 목록·폴더 선택 창·스캔 결과
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { coalesce, onLive } from './live'
 import { editTaps } from './vault-client'
 import MetaTubeSettings from './MetaTubeSettings.vue'
 const toast = useToast()
@@ -36,10 +37,12 @@ async function load(force = false) {
   else for (const x of s.roots) { const m = roots.value.find(y => y.id === x.id); if (m) Object.assign(m, { ...x, name: m.name, path: m.path, enabled: m.enabled }) }
   scan.value = s.scan; codes.value = s.codes; noCode.value = s.noCode
   clearTimeout(timer)
-  if (s.scan.running) timer = window.setTimeout(load, 1500)
 }
-onMounted(load)
-onBeforeUnmount(() => clearTimeout(timer))
+// 스캔 진행: 실시간 알림(jobs, 도는 동안 1초마다)으로 다시 읽음
+const liveLoad = coalesce(load)
+let off = () => {}
+onMounted(() => { void load(); off = onLive('jobs', liveLoad) })
+onBeforeUnmount(() => { clearTimeout(timer); off() })
 
 async function save() {
   busy.value = true; message.value = ''

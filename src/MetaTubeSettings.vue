@@ -2,6 +2,7 @@
 import JobProgress from './JobProgress.vue'
 // MetaTube(FC2 외 작품 정보, docs/av-meta-plan.md): 설치·켜기·품번 시험 조회·가져오기 진행
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { coalesce, onLive } from './live'
 
 type Job = { running: boolean; total: number; done: number; ok: number; missing: number; failed: number; current: string | null; finished_at: number | null }
 type Status = { installed: boolean; version: string | null; enabled: boolean; proxy?: boolean; proxyError?: string | null; running: boolean; job: Job }
@@ -21,7 +22,6 @@ async function req(path: string, init?: RequestInit) {
 async function load() {
   window.clearTimeout(timer)
   try { st.value = await req('/api/meta/status') } catch (e) { error.value = String(e instanceof Error ? e.message : e) }
-  if (st.value?.job.running) timer = window.setTimeout(load, 2000)
 }
 async function run(name: string, f: () => Promise<unknown>) {
   busy.value = name; error.value = ''
@@ -32,8 +32,11 @@ const toggle = (on: boolean) => run('enable', () => req('/api/meta/enabled', { m
 const collect = () => run('collect', () => req(st.value?.job.running ? '/api/meta/stop' : '/api/meta/collect', { method: 'POST' }))
 const lookup = () => run('lookup', async () => { result.value = undefined; result.value = await req('/api/meta/lookup?code=' + encodeURIComponent(code.value.trim())) })
 const when = (ms: number | null) => ms ? new Date(ms).toLocaleString() : ''
-onMounted(load)
-onBeforeUnmount(() => window.clearTimeout(timer))
+// 수집 진행: 실시간 알림(jobs)으로 다시 읽음
+const liveLoad = coalesce(load)
+let off = () => {}
+onMounted(() => { void load(); off = onLive('jobs', liveLoad) })
+onBeforeUnmount(() => { window.clearTimeout(timer); off() })
 </script>
 
 <template>

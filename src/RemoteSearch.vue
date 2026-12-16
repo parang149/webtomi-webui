@@ -224,7 +224,7 @@ async function search(page = 1, fresh = false) {
     <h2>작품 검색</h2>
     <form @submit.prevent="submit">
       <div class="search-form">
-      <label>검색어<UInput v-model="query" maxlength="512" placeholder="제목·일반 검색어 또는 고급 검색식" type="search" /></label>
+      <label>검색어<UInput v-model="query" maxlength="512" placeholder="제목·일반 검색어 또는 고급 검색식" type="search"><template v-if="query" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="query = ''" /></template></UInput></label>
       <label>언어<CompareSelect v-model="language"><option value="">전체 언어</option><option v-for="[value, label] in languages" :key="value" :value="value">{{ label }}</option></CompareSelect></label>
       <label class="check"><UCheckbox v-model="popular" />인기순</label>
       <label class="check"><UCheckbox v-model="excludeGayTags" />게이 태그 제외</label>

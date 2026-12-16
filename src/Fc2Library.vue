@@ -2,6 +2,7 @@
 import JobProgress, { type JobState } from './JobProgress.vue'
 import SortSelect from './SortSelect.vue'
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
+import { onLive } from './live'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { sendToTrash } from './trash-client'
 import TrashModeSwitch from './TrashModeSwitch.vue'
@@ -66,16 +67,14 @@ watch(layout, v => localStorage.setItem('fc2-layout', v))
 const gridSmall = ref(localStorage.getItem('fc2-grid-size') === 'small')
 watch(gridSmall, v => localStorage.setItem('fc2-grid-size', v ? 'small' : 'large'))
 const toast = useToast()
-const fc2db = (c: string) => `https://fc2db.net/work/${c}/`
-const fc2page = (c: string) => `https://adult.contents.fc2.com/article/${c}/`
 const copy = (text: string, what: string) => copyText(text, what, toast)
 function menu(g: Group) {
   const items: any[] = [{ label: '재생', icon: 'i-lucide-play', onSelect: () => play(g, g.files[0]) }, { label: '상세 보기', icon: 'i-lucide-info', onSelect: () => { detail.value = g } }]
   const m = g.info?.meta
   if (g.code && g.site === 'fc2') items.push({ label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
-  if (props.dbOnly && g.code && g.site === 'fc2') items.push({ label: 'supjav에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g) }, { label: 'FC2HUB에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g, 'javten') })
+  if (g.code && g.site === 'fc2') items.push({ label: 'supjav에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g) }, { label: 'FC2HUB에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g, 'javten') })
   if (g.code && g.site !== 'fc2') items.push(...(m?.homepage && /^https?:\/\//.test(m.homepage) ? [{ label: `${m.provider}에서 열기`, icon: 'i-lucide-external-link', to: m.homepage, target: '_blank' }] : []), { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') }, { label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
-  if (g.code && g.site === 'fc2') items.push({ label: 'FC2DB에서 열기', icon: 'i-lucide-external-link', to: fc2db(g.code), target: '_blank' }, { label: 'FC2에서 열기', icon: 'i-lucide-external-link', to: fc2page(g.code), target: '_blank' }, { label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') })
+  if (g.code && g.site === 'fc2') items.push({ label: '품번 복사', icon: 'i-lucide-copy', onSelect: () => copy(g.code!, '품번') })
   if (!props.dbOnly && g.files.length) items.push({ label: '휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => trashGroups([g]) })
   return items
 }
@@ -118,7 +117,7 @@ function markChanged(inf: Record<string, any>) {
   const next: Record<string, unknown> = {}
   for (const [k, i] of Object.entries(inf || {})) {
     const u = i?.item?.updatedAt ?? null; next[k] = u
-    if (prevUpd && k in prevUpd && prevUpd[k] !== u) tver.value[k] = (tver.value[k] || 0) + 1
+    if (prevUpd && k in prevUpd && prevUpd[k] !== u) { tver.value[k] = (tver.value[k] || 0) + 1; thumbBad.value.delete(k) }
   }
   prevUpd = next
 }
@@ -144,22 +143,21 @@ onMounted(() => load())
 // 영상 장면 썸네일: 서버가 뒤에서 만드는 중이면(202) 빈칸으로 두고, 끝나면 그 카드만 다시 받음
 const thumbBad = ref(new Set<string>())
 const frames = ref<{ running: { file: string; pct: number; sec: number } | null; waiting: number; queued: number } | null>(null)
-let frameSeq = -1, frameTimer = 0
-async function framePoll() {
+let frameSeq = -1
+// 썸네일 바뀐 작품: 실시간 알림(thumb)으로 받아 1초 모았다가 그 카드들만 다시 받음
+function thumbChanged(keys: Iterable<string>) { for (const k of keys) { thumbBad.value.delete(k); hasThumb.value.add(k); tver.value[k] = (tver.value[k] || 0) + 1 } }
+let thumbPend = new Set<string>(), thumbTimer = 0
+function onThumb(k: string) { thumbPend.add(k); if (!thumbTimer) thumbTimer = window.setTimeout(() => { thumbTimer = 0; const ks = thumbPend; thumbPend = new Set(); thumbChanged(ks) }, 1000) }
+// 다시 맞추기(연결·다시 연결·놓침·화면 복귀 때 한 번): 그사이 바뀐 썸네일과 지금 장면 뽑기 상황
+async function frameSync() {
   try {
     const r = await fetch(`/api/fc2/frames?after=${Math.max(frameSeq, 0)}`)
-    if (r.ok) {
-      const v = await r.json()
-      if (frameSeq >= 0) for (const k of v.done as string[]) { thumbBad.value.delete(k); hasThumb.value.add(k); tver.value[k] = (tver.value[k] || 0) + 1 }
-      frameSeq = v.seq; frames.value = v
-    }
-  } catch { /* 다음에 다시 */ }
-  frameTimer = window.setTimeout(framePoll, frames.value && (frames.value.running || frames.value.waiting || frames.value.queued) ? 2000 : 5000)
+    if (r.ok) { const v = await r.json(); if (frameSeq >= 0) thumbChanged(v.done as string[]); frameSeq = v.seq; frames.value = v }
+  } catch { /* 다음 알림 때 */ }
 }
-onMounted(framePoll)
-onUnmounted(() => window.clearTimeout(frameTimer))
+onUnmounted(() => window.clearTimeout(thumbTimer))
 // 보관함 DB가 바뀌면(작품 정보 가져오기·재수집·확장 받기·편집) 목록 자동 갱신, 연달아 오면 2.5초에 한 번
-let events: EventSource | null = null, liveTimer = 0, liveAt = 0
+let liveTimer = 0, liveAt = 0
 // 바뀐 작품만 다시 받음(순번 libRev 뒤에 바뀐 품번). 순번을 모르면 전체
 let libRev: number | null = null
 async function loadChanges() {
@@ -178,8 +176,22 @@ function liveReload() {
   if (liveTimer) return
   liveTimer = window.setTimeout(async () => { liveAt = Date.now(); try { await loadChanges() } catch { /* 다음 알림 때 */ } finally { liveTimer = 0 } }, Math.max(0, 2500 - (Date.now() - liveAt)))
 }
-onMounted(() => { events = new EventSource('/api/taps/events'); events.addEventListener('vault', liveReload) })
-onUnmounted(() => { events?.close(); window.clearTimeout(liveTimer) })
+// 앱 공통 실시간 알림(/api/events): 보관함 바뀜·썸네일 바뀜·장면 뽑기·작업 시작/끝. 주기적으로 묻지 않음
+let synced = false
+function resync() {
+  void frameSync(); void scanPoll(); void metaPoll(); void batchPoll()
+  if (synced) void loadChanges().catch(() => {}) // 처음 연결 때는 화면이 이미 목록을 읽는 중
+  synced = true
+}
+const offs: (() => void)[] = []
+onMounted(() => {
+  offs.push(onLive('vault', liveReload))
+  offs.push(onLive('thumb', d => { try { onThumb(JSON.parse(d).key) } catch { /* 무시 */ } }))
+  offs.push(onLive('frames', d => { try { frames.value = JSON.parse(d) } catch { /* 무시 */ } }))
+  offs.push(onLive('jobs', () => { void scanPoll(); void metaPoll(); void batchPoll() }))
+  offs.push(onLive('sync', resync))
+})
+onUnmounted(() => { for (const f of offs) f(); window.clearTimeout(liveTimer) })
 // 작품 정보(MetaTube) 가져오기: 한 번 누르면 시작, 다시 누르면 정지
 const metaJob = ref<JobState | null>(null)
 const metaShown = ref(false)
@@ -195,7 +207,7 @@ async function metaPoll() {
   window.clearTimeout(metaTimer)
   const was = metaJob.value?.running
   try { const r = await fetch('/api/meta/status'); if (r.ok) metaJob.value = (await r.json()).job } catch { /* 무시 */ }
-  if (metaJob.value?.running) { metaShown.value = true; metaTimer = window.setTimeout(metaPoll, 2000) }
+  if (metaJob.value?.running) metaShown.value = true
   else if (was) { void load(); metaDone() }
 }
 // DB 보기 시험: 연결된 확장이 새 탭에서 supjav 품번 검색 → FC2 최신 글을 빈 칸만 채움
@@ -225,7 +237,7 @@ async function batchPoll() {
   const was = batch.value?.running
   const b: Batch | null = await fetch('/api/vault-batch').then(r => r.ok ? r.json() : null).catch(() => batch.value)
   batch.value = b
-  if (b?.running) batchTimer = window.setTimeout(batchPoll, 2000)
+  if (b?.running) { /* 다음 jobs 알림 때 */ }
   else if (b && b.id !== seenBatch && b.id !== localStorage.getItem('fc2-batch-seen')) {
     seenBatch = b.id; localStorage.setItem('fc2-batch-seen', b.id)
     toast.add({ title: batchSummary(b), color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
@@ -255,10 +267,8 @@ async function refetchPicked() {
 }
 async function batchStop() { batch.value = await fetch('/api/vault-batch/stop', { method: 'POST' }).then(r => r.json()).catch(() => batch.value) }
 onMounted(batchPoll)
-// 화면을 열어 둔 사이에 다른 곳에서 시작된 작업도 보이게 10초마다 확인
-let idleTimer = 0
-onMounted(() => { idleTimer = window.setInterval(() => { if (!scan.value?.running) void scanPoll(); if (!metaJob.value?.running) void metaPoll(); if (!batch.value?.running) void batchPoll() }, 10000) })
-onUnmounted(() => { window.clearInterval(idleTimer); window.clearTimeout(batchTimer) })
+// 다른 곳에서 시작된 작업은 실시간 알림(jobs)으로 알게 됨
+onUnmounted(() => window.clearTimeout(batchTimer))
 async function refetch(g: Group) { if (await refetchOne(g, toast)) await load() }
 async function metaToggle() {
   const r = await fetch(metaJob.value?.running ? '/api/meta/stop' : '/api/meta/collect', { method: 'POST' })
@@ -276,7 +286,7 @@ async function scanPoll() {
   window.clearTimeout(scanTimer)
   const was = scan.value?.running
   try { const r = await fetch(`/api/fc2/summary${dq}`); if (r.ok) scan.value = (await r.json()).scan } catch { /* 무시 */ }
-  if (scan.value?.running) scanTimer = window.setTimeout(scanPoll, 2000)
+  if (scan.value?.running) { /* 다음 jobs 알림 때 */ }
   else if (was) { void load(); void metaPoll(); const e = scan.value?.errors || []; toast.add(e.length ? { title: 'FC2 스캔 끝(알림 있음)', description: e.slice(0, 3).join(' · '), color: 'warning', duration: 4000 } : { title: `FC2 스캔 끝 · 파일 ${scan.value?.files ?? 0}개`, duration: 2000 }) }
 }
 async function startScan() {
@@ -379,7 +389,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
 <template>
   <section class="fc2-library" aria-label="FC2 영상">
     <div class="fc2-bar">
-      <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색" />
+      <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
       <UButton variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : (dbOnly ? 'DB 스캔' : 'FC2 스캔') }}</UButton>
       <UButton variant="soft" :color="metaJob?.running ? 'error' : 'neutral'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
       <UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" :loading="loading" @click="load()">새로고침</UButton>

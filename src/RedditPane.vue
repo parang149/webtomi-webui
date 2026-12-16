@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onLive } from './live'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import RedditGalleryGrid from './RedditGalleryGrid.vue'
 import { ExposureSnapshot } from './reddit-exposure'
@@ -160,7 +161,7 @@ async function mediaShown(index: number) {
 const mediaFilter = ref('all')
 const feedItems = computed(() => items.value.filter(item => (props.historyOnly ? !!item.seen_at : props.savedOnly ? item.stored : item.subreddit.toLowerCase() === redditStatus.value?.config.subreddit.toLowerCase()) && (!props.searchText || `${item.title} ${item.subreddit}`.toLowerCase().includes(props.searchText.toLowerCase())) && (mediaFilter.value === 'all' || (mediaFilter.value === 'video' ? item.kind === 'video' : item.kind !== 'video'))).sort((a,b)=>props.historyOnly ? (b.seen_at ?? 0)-(a.seen_at ?? 0) : 0))
 watch(items, list => emit('stored-count', list.filter(item => item.stored).length))
-let timer: ReturnType<typeof setInterval> | undefined, lastBusy = false, disposed = false
+let offReddit: (() => void)[] = [], lastBusy = false, disposed = false
 const automatic = ref(false)
 const batchSize = computed(() => redditStatus.value?.config.batch_size ?? 30)
 const page = ref(1), gallery = ref<HTMLElement>()
@@ -224,9 +225,11 @@ onMounted(async () => {
   try { await loadReddit(); if (!props.savedOnly && !props.historyOnly && redditStatus.value?.config.fresh_list) { const response=await redditRequest('open',{method:'POST'}); lastBusy=response.status===202; } await refresh(); automatic.value = !(props.savedOnly || props.historyOnly) && !/^오류:/.test(redditStatus.value?.message || ''); if (!(props.savedOnly || props.historyOnly) && !feedItems.value.length && automatic.value && !/^정지됨/.test(redditStatus.value?.message || '')) void more(true) } catch (e) { error.value = String(e) }
   if (disposed) return
   if (!(props.savedOnly || props.historyOnly)) void refreshRedditSubscribers().catch(() => {})
-  timer = setInterval(async () => { if (polling || requesting.value) return; polling = true; try { await loadReddit(); const busy = !!redditStatus.value?.busy; if ((props.savedOnly || props.historyOnly) || lastBusy || busy || trackingLoad) await refresh(); lastBusy = busy } catch { automatic.value = false } finally { polling = false } }, 2000)
+  // 실시간 알림(reddit: 상태가 바뀔 때, 받는 중이면 1초마다)으로만 확인
+  const tickReddit = async () => { if (polling || requesting.value) return; polling = true; try { await loadReddit(); const busy = !!redditStatus.value?.busy; if ((props.savedOnly || props.historyOnly) || lastBusy || busy || trackingLoad) await refresh(); lastBusy = busy } catch { automatic.value = false } finally { polling = false } }
+  offReddit = [onLive('reddit', tickReddit), onLive('sync', tickReddit)]
 })
-onUnmounted(() => { window.removeEventListener('hitomi-trash-changed', onTrashChanged); disposed = true; resetScrollGate(); clearInterval(timer); exposureObserver?.disconnect(); emit('reading', false) })
+onUnmounted(() => { window.removeEventListener('hitomi-trash-changed', onTrashChanged); disposed = true; resetScrollGate(); for (const f of offReddit) f(); exposureObserver?.disconnect(); emit('reading', false) })
 </script>
 <template>
   <section class="reddit-pane">

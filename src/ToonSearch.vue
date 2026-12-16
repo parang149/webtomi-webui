@@ -10,6 +10,7 @@ export const toonCover = (site: ComicSite, series: number) => `/api/${site}/seri
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { coalesce, onLive } from './live'
 import { notify } from './notifications'
 import EqualTabs from './EqualTabs.vue'
 import ViewToggle from './ViewToggle.vue'
@@ -147,7 +148,8 @@ const downloadError = ref('')
 const submitting = ref(false)
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
-onUnmounted(() => { disposed = true; clearTimeout(pollTimer) })
+const offDl = onLive('downloads', coalesce(() => { if (!disposed && Object.values(jobStatus.value).some(status => activeStatuses.includes(status))) return poll() }))
+onUnmounted(() => { disposed = true; clearTimeout(pollTimer); offDl() })
 async function poll() {
   clearTimeout(pollTimer)
   try {
@@ -160,7 +162,7 @@ async function poll() {
     if (finished) emit('libraryChanged')
   } catch { /* The next poll retries. */ }
   finally {
-    if (!disposed && Object.values(jobStatus.value).some(status => activeStatuses.includes(status))) pollTimer = setTimeout(poll, 2000)
+    // 다음 확인은 받기 작업 실시간 알림(downloads) 때
   }
 }
 watch(() => props.detailItem, item => { if (item && (item.site ?? 'toon') === props.site) void poll() })
@@ -208,7 +210,7 @@ function badge(episode: ToonEpisode) {
     </div>
     <form v-if="mode === 'search'" class="toon-form" @submit.prevent="search()">
       <label class="keyword">작품 제목
-        <UInput v-model="query" type="search" maxlength="100" placeholder="작품 제목" />
+        <UInput v-model="query" type="search" maxlength="100" placeholder="작품 제목"><template v-if="query" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="query = ''" /></template></UInput>
       </label>
       <UButton type="submit" class="primary-button" icon="i-lucide-search" :loading="busy" :disabled="busy || !query.trim()">검색</UButton>
     </form>

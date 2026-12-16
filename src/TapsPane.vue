@@ -238,7 +238,7 @@ onBeforeUnmount(() => events?.close())
     <UTabs v-model="view" :items="tabs" :content="false" size="md" class="w-full" />
     <UTabs v-if="gotShown" v-model="gotSel" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
     <div class="flex flex-wrap gap-1.5">
-      <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500" />
+      <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500"><template v-if="search" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="search = ''" /></template></UInput>
       <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="refresh" />
     </div>
     <FilterFold storage-key="taps-filter-open" :active="activeFilters">

@@ -2,6 +2,7 @@
 import AppSelect from './AppSelect.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
+import { coalesce, onLive } from './live'
 
 type Job = { id: number; title: string; status: string; phase: string; current: string; processed: number; total: number | null; started: number; finished: number | null }
 const jobs = ref<Job[]>([])
@@ -10,7 +11,6 @@ const detailed = ref(false)
 const error = ref(false)
 const visible = computed(() => jobs.value.filter(job => filter.value === 'all' || job.status === filter.value))
 const labels: Record<string, string> = { running: '진행 중', completed: '완료', failed: '실패', cancelled: '취소' }
-let timer: ReturnType<typeof setTimeout>
 let stopped = false
 const time = (value: number) => new Date(value * 1000).toLocaleString('ko-KR')
 
@@ -23,7 +23,6 @@ async function load() {
 async function refresh() {
   try { await load(); error.value = false }
   catch { error.value = true }
-  finally { if (!stopped) timer = setTimeout(refresh, 1000) }
 }
 
 async function clear() {
@@ -34,8 +33,11 @@ async function clear() {
   } catch { error.value = true }
 }
 
-onMounted(refresh)
-onUnmounted(() => { stopped = true; clearTimeout(timer) })
+// 라이브러리 작업이 바뀌었다는 실시간 알림이 올 때만 다시 읽음
+const liveRefresh = coalesce(() => { if (!stopped) return refresh() })
+let offs: (() => void)[] = []
+onMounted(() => { void refresh(); offs = [onLive('libjobs', liveRefresh), onLive('sync', liveRefresh)] })
+onUnmounted(() => { stopped = true; for (const f of offs) f() })
 </script>
 
 <template>
