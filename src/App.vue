@@ -26,6 +26,7 @@ import SourceTabs from './SourceTabs.vue'
 import RedditPane from './RedditPane.vue'
 import Fc2Library from './Fc2Library.vue'
 import { loadReddit, redditStatus } from './reddit-client'
+import NyaaSearch from './NyaaSearch.vue'
 import TapsPane from './TapsPane.vue'
 import GalleryFacetBar from './GalleryFacetBar.vue'
 import FilterFold from './FilterFold.vue'
@@ -38,6 +39,7 @@ const menu = [
   { id: 'search', label: '검색', icon: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm6-2 4 4' },
   { id: 'ehentai', label: 'E-Hentai', icon: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h4' },
   { id: 'toon', label: '만화', icon: '' },
+  { id: 'nyaa', label: 'Nyaa', icon: '' },
   { id: 'downloads', label: '작업', icon: 'M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4' },
   { id: 'reddit', label: 'Reddit', icon: 'M4 4h16v16H4zM8 14l3-3 3 3 2-2 4 4' },
   { id: 'taps', label: 'TAPS', icon: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18' },
@@ -468,15 +470,16 @@ onUnmounted(() => {
     <div v-show="!active">
       <nav v-show="!redditReading" class="main-nav" aria-label="주 메뉴">
         <ul ref="navList" class="main-nav-list" :class="{ 'fade-left': navEdges.left, 'fade-right': navEdges.right }" @scroll.passive="updateNavEdges" @pointerdown="navPointerDown" @pointermove="navPointerMove" @pointerup="navPointerUp" @pointercancel="navDrag = null">
-        <li v-for="item in menu.filter(item => item.id !== 'ehentai' && item.id !== 'toon' && (item.id !== 'reddit' || redditStatus?.config.enabled) && (item.id !== 'taps' || tapsEnabled))" :key="item.id">
-          <UButton type="button" size="sm" class="sm:h-12 sm:text-base sm:font-semibold" :variant="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon')) ? 'soft' : 'ghost'" :color="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon')) ? 'primary' : 'neutral'" :aria-current="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon')) ? 'page' : undefined" @click="changeTab(item.id)">
+        <li v-for="item in menu.filter(item => item.id !== 'ehentai' && item.id !== 'toon' && item.id !== 'nyaa' && (item.id !== 'reddit' || redditStatus?.config.enabled) && (item.id !== 'taps' || tapsEnabled))" :key="item.id">
+          <UButton type="button" size="sm" class="sm:h-12 sm:text-base sm:font-semibold" :variant="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon' || tab === 'nyaa')) ? 'soft' : 'ghost'" :color="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon' || tab === 'nyaa')) ? 'primary' : 'neutral'" :aria-current="(tab === item.id || item.id === 'search' && (tab === 'ehentai' || tab === 'toon' || tab === 'nyaa')) ? 'page' : undefined" @click="changeTab(item.id)">
           <img v-if="item.id === 'reddit'" src="/reddit-favicon.png" width="19" height="19" alt="" aria-hidden="true" class="menu-favicon"><svg v-else viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="item.icon"/></svg>
           {{ item.label }}
         </UButton>
         </li>
         </ul>
       </nav>
-      <EqualTabs v-if="tab === 'search' || tab === 'ehentai' || tab === 'toon'" class="search-tabs" label="검색 출처" :model-value="tab" :items="[{ label: 'Hitomi', value: 'search', avatar: { src: '/hitomi-favicon.png', size: '3xs' } }, { label: 'E-Hentai', value: 'ehentai', avatar: { src: '/ehentai-favicon.png', size: '3xs' } }, { label: '만화', value: 'toon', icon: 'i-lucide-book-open' }]" @update:model-value="value => { if (value === 'search' || value === 'ehentai' || value === 'toon') changeTab(value) }" />
+      <EqualTabs v-if="tab === 'search' || tab === 'ehentai' || tab === 'toon' || tab === 'nyaa'" class="search-tabs" label="검색 출처" :model-value="tab" :items="[{ label: 'Hitomi', value: 'search', avatar: { src: '/hitomi-favicon.png', size: '3xs' } }, { label: 'E-Hentai', value: 'ehentai', avatar: { src: '/ehentai-favicon.png', size: '3xs' } }, { label: '만화', value: 'toon', icon: 'i-lucide-book-open' }, { label: 'Nyaa', value: 'nyaa', icon: 'i-lucide-magnet' }]" @update:model-value="value => { if (value === 'search' || value === 'ehentai' || value === 'toon' || value === 'nyaa') changeTab(value) }" />
+      <KeepAlive><NyaaSearch v-if="tab === 'nyaa'" /></KeepAlive>
       <TapsPane v-if="tab === 'taps' && tapsEnabled" />
       <RedditPane v-if="tab === 'reddit' && redditStatus?.config.enabled" @reading="value => { redditReading = value; emit('reading', value) }" />
       <Transition name="tab-fade">

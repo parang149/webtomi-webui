@@ -84,7 +84,8 @@ const ui = {
       <span v-else>{{ label }}</span>
     </template>
     <template #key-cell="{ row }">
-      <button v-if="summary" type="button" class="cursor-pointer text-primary hover:underline"
+      <span v-if="row.original.key.startsWith('nyaa:')" class="text-muted" :title="row.original.key">품번 없음 · {{ row.original.key.slice(5, 13) }}</span>
+      <button v-else-if="summary" type="button" class="cursor-pointer text-primary hover:underline"
         :aria-label="row.original.key + ' 상세 보기'" @click="emit('detail', row.original.key)">{{ row.original.key }}</button>
       <span v-else>{{ row.original.key }}</span>
     </template>

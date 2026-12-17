@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 type Dirs = { path: string; parent: string | null; dirs: { name: string; path: string }[]; readonly?: boolean | null }
-const name = defineModel<string>('name', { required: true })
+const name = defineModel<string>('name', { default: '' })
 const path = defineModel<string>('path', { required: true })
-const props = defineProps<{ busy: boolean; source?: string; browse: (path: string) => Promise<Dirs> }>()
+const props = defineProps<{ busy: boolean; pathOnly?: boolean; source?: string; browse: (path: string) => Promise<Dirs> }>()
 const emit = defineEmits<{ remove: [] }>()
 const picker = ref<{ dirs?: Dirs; input: string; error: string; loading: boolean }>()
 function openPicker() {
@@ -33,10 +33,10 @@ function choose() {
 <template>
   <div class="root-row">
     <slot />
-    <UInput v-model="name" maxlength="40" class="w-28" placeholder="이름" aria-label="폴더 이름" />
-    <UInput v-model="path" placeholder="경로" class="flex-1 min-w-0" aria-label="폴더 경로" />
+    <UInput v-if="!pathOnly" v-model="name" maxlength="40" class="w-28" placeholder="이름" aria-label="폴더 이름" />
+    <UInput v-model="path" :disabled="busy" placeholder="경로" class="flex-1 min-w-0" aria-label="폴더 경로" />
     <UButton type="button" variant="soft" icon="i-lucide-folder-open" :disabled="busy" @click="openPicker">선택</UButton>
-    <UButton type="button" variant="ghost" color="neutral" square icon="i-lucide-x" :disabled="busy" :aria-label="`${name} 빼기`" @click="emit('remove')" />
+    <UButton v-if="!pathOnly" type="button" variant="ghost" color="neutral" square icon="i-lucide-x" :disabled="busy" :aria-label="`${name} 빼기`" @click="emit('remove')" />
   </div>
     <UModal :open="!!picker" :title="(source || '서버') + ' 폴더 선택'" :description="(source || '서버') + '에서 보이는 폴더입니다.'" @update:open="v => { if (!v) picker = undefined }">
       <template #body>
