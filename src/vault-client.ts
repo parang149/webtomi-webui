@@ -22,8 +22,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-export async function loadTaps() {
-  const result = await call<{ enabled: boolean; items: VaultItem[] }>('/api/taps/items')
+export async function loadTaps(key?: string) {
+  const result = await call<{ enabled: boolean; items: VaultItem[] }>('/api/taps/items' + (key ? '?key=' + encodeURIComponent(key) : ''))
   tapsEnabled.value = result.enabled
   return result.items
 }

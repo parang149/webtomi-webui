@@ -4,6 +4,7 @@ import SortSelect from './SortSelect.vue'
 import { nextTick, computed, onMounted, onUnmounted, ref } from 'vue'
 import { ehentaiCover } from './ehentai-cover'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
+import TorrentPane from './TorrentPane.vue'
 import SourceTabs from './SourceTabs.vue'
 import { coalesce, onLive } from './live'
 
@@ -20,7 +21,7 @@ const hasFinishedJobs = computed(() => jobs.value.some(job => job.status === 'co
 const filter = ref('all')
 const jobSort = ref('order')
 const sortDirection = ref<'asc' | 'desc'>('asc')
-const source = ref<'all' | 'hitomi' | 'ehentai' | 'toon'>('all')
+const source = ref<'all' | 'hitomi' | 'ehentai' | 'toon' | 'torrent'>('all')
 const sourceJobs = computed(() => jobs.value.filter(job => source.value === 'all' || source.value === (job.source === 'wolf' ? 'toon' : job.source ?? 'hitomi')))
 function waitLabel(job: Job) {
   if (job.status !== 'downloading' || !job.retry_at) return ''
@@ -157,8 +158,12 @@ onMounted(() => { void refresh(); offs = [onLive('downloads', liveRefresh), onLi
 onUnmounted(() => { disposed = true; for (const f of offs) f() })
 </script>
 <template>
-  <section><h2>다운로드</h2><p v-if="error" role="alert">{{ error }}</p><p v-if="!jobs.length">다운로드 작업이 없습니다.</p>
-    <SourceTabs v-model="source" label="다운로드 출처" />
+  <section><h2>다운로드</h2>
+    <SourceTabs v-model="source" label="다운로드 출처" torrent />
+    <TorrentPane v-if="source === 'torrent'" />
+    <template v-else>
+    <p v-if="error" role="alert">{{ error }}</p><p v-if="!jobs.length">다운로드 작업이 없습니다.</p>
+
     <div class="job-filters">
       <label>작업 필터<AppSelect v-model="filter" label="작업 필터" :options="[{'value': 'all', 'label': `전체 (${sourceJobs.length})`}, {'value': 'active', 'label': `진행 중 (${filterCount('active')})`}, {'value': 'queued', 'label': `대기 중 (${filterCount('queued')})`}, {'value': 'stopped', 'label': `일시정지·중단·실패 (${filterCount('stopped')})`}, {'value': 'completed', 'label': `완료 (${filterCount('completed')})`}]" /></label>
       <label>정렬<SortSelect v-model="jobSort" v-model:direction="sortDirection" label="정렬" :options="[{ value: 'order', label: '등록 순' }]" /></label>
@@ -207,6 +212,7 @@ onUnmounted(() => { disposed = true; for (const f of offs) f() })
             </div>
         </CollapsibleContent>
       </CollapsibleRoot>
+    </template>
     </template>
   </section>
 </template>

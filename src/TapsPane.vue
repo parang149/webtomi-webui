@@ -15,6 +15,8 @@ import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
 import FacetBar, { emptyFacet, facetOf, facetOk, type Facet } from './FacetBar.vue'
 
+const props = defineProps<{ detailKey?: string }>()
+const emit = defineEmits<{ close: [message?: string] }>()
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
@@ -117,7 +119,12 @@ async function refresh() {
   busy.value = true
   loading = (async () => {
     try {
-      items.value = await loadTaps()
+      items.value = await loadTaps(props.detailKey)
+      if (props.detailKey && !detail.value) {
+        const item = items.value.find(i => i.codeKey === props.detailKey && !i.deletedAt)
+        if (!item) return emit('close', 'TAPS에서 해당 품번을 찾을 수 없습니다.')
+        showDetail(item)
+      }
       if (detail.value) detail.value = items.value.find(i => i.id === detail.value?.id) || null
       error.value = ''
     }
@@ -178,6 +185,8 @@ async function emptyTrash() {
 
 // 상세 보기 + 품번 직접 입력
 const detail = ref<VaultItem | null>(null)
+watch(detail, item => { if (props.detailKey && !item) emit('close') })
+watch(error, message => { if (props.detailKey && message) emit('close', message) })
 const thumbVersions = ref<Record<string, number>>({})
 const offThumb = onLive('thumb', data => {
   const key = JSON.parse(data).key
@@ -239,17 +248,15 @@ function menu(item: VaultItem) {
 }
 const sub = (i: VaultItem) => [STATUS[i.status], i.rating != null ? `★${i.rating}` : '', domain(i.url), i.supjav?.date, i.note ? '메모' : '', got(i) ? '받음' : '', i.files?.count ? '파일' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
 
-let events: EventSource | null = null
-onMounted(() => {
-  void refresh()
-  events = new EventSource('/api/taps/events')
-  events.addEventListener('vault', () => void refresh())
-})
-onBeforeUnmount(() => events?.close())
+const offVault = onLive('vault', () => void refresh())
+const offSync = onLive('sync', () => void refresh())
+onMounted(() => void refresh())
+onBeforeUnmount(() => { offVault(); offSync() })
 </script>
 
 <template>
   <section class="flex flex-col gap-3">
+    <template v-if="!detailKey">
     <div class="grid grid-cols-5 gap-2">
       <div v-for="[key, label] in [['total', '보관함 전체'], ['unread', '미확인'], ['reviewing', '확인 중'], ['done', '완료'], ['trash', '휴지통']]" :key="key" class="rounded-lg bg-elevated px-2 py-2 sm:px-3">
         <strong class="block text-base sm:text-lg">{{ counts[key as keyof typeof counts].toLocaleString() }}</strong><span class="text-xs text-muted">{{ label }}</span>
@@ -339,6 +346,7 @@ onBeforeUnmount(() => events?.close())
       <UPagination v-model:page="page" :total="visible.length" :items-per-page="PER_PAGE" :sibling-count="1" size="sm" show-edges />
     </div>
 
+    </template>
     <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
       <template #body>
         <div v-if="detail" class="fc2-g">
