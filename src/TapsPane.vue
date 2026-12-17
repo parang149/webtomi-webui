@@ -20,7 +20,7 @@ const emit = defineEmits<{ close: [message?: string] }>()
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
-const SORTS = [{ label: '최신순', value: 'newest', desc: true }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent', desc: true }, { label: '별점순', value: 'rating', desc: true }]
+const SORTS = [{ label: '최신순', value: 'newest', desc: true }, { label: '다운로드순', value: 'downloaded', desc: true }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent', desc: true }, { label: '별점순', value: 'rating', desc: true }]
 const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
 const items = ref<VaultItem[]>([])
@@ -28,7 +28,7 @@ const items = ref<VaultItem[]>([])
 const suggest = computed(() => editorOpen.value ? buildSuggest(items.value.filter(i => !i.deletedAt) as any) : null)
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
 const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold' | 'files' | 'nofiles'>('all')
-const sort = ref(['newest', 'order', 'recent', 'rating'].includes(localStorage.getItem('taps-sort') || '') ? localStorage.getItem('taps-sort')! : 'newest')
+const sort = ref(SORTS.find(s => s.value === localStorage.getItem('taps-sort'))?.value ?? 'newest')
 const search = ref('')
 const page = ref(1)
 const busy = ref(false)
@@ -69,7 +69,8 @@ const tabs = computed(() => [
 ])
 // 완료·전체 탭에서만: 받음 여부 선택
 const gotSel = ref<'all' | 'download' | 'notdownload'>('all')
-const gotShown = computed(() => view.value === 'done' || view.value === 'all')
+const downloadSort = computed(() => sort.value === 'downloaded')
+const gotShown = computed(() => !downloadSort.value && (view.value === 'done' || view.value === 'all'))
 const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: `${label} ${gotCounts.value[value as 'all']}` })))
 // 출처를 뺀 조건(상태 탭·검색)
 const preTab = computed(() => {
@@ -85,9 +86,10 @@ ${(i.fc2?.actors || []).map(x => x.name).join(' ')}
 ${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}`.toLocaleLowerCase().includes(q))
 })
 const inTab = computed(() => preTab.value.filter(i => inSource(i, source.value)))
-const gotOk = (i: VaultItem) => { const g = gotShown.value ? gotSel.value : 'all'; return g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true }
+watch(downloadSort, enabled => { if (enabled && source.value === 'notdownload') source.value = 'all' }, { immediate: true })
+const gotOk = (i: VaultItem) => { if (downloadSort.value) return got(i); const g = gotShown.value ? gotSel.value : 'all'; return g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true }
 // 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
-const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
+const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.filter(o => !downloadSort.value || o.value !== 'notdownload').map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
 const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
 const facet = ref<Facet>(emptyFacet())
 const fcOf = (i: any) => facetOf(i.fc2, i.meta, /^\d{6,10}$/.test(i.codeKey || ''), i.tags)
@@ -99,6 +101,15 @@ const minRatingItems = computed(() => { const r = inTab.value.filter(gotOk).filt
 const activeFilters = computed(() => [source.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
 const visible = computed(() => {
   const list = inTab.value.filter(gotOk).filter(i => facetOk(fcOf(i), facet.value) && ratingOk(i.rating, minRating.value))
+  if (downloadSort.value) {
+    // 파일만 있어 받은 날짜를 모르는 작품은 양방향 모두 마지막에 둔다.
+    const time = (i: VaultItem) => Date.parse(i.nyaa?.downloaded?.last || i.nyaa?.downloaded?.first || '')
+    const times = new Map(list.map(i => [i, time(i)]))
+    return list.sort((a, b) => {
+      const x = times.get(a)!, y = times.get(b)!
+      return Number(isNaN(x)) - Number(isNaN(y)) || (sortDir.value === 'desc' ? y - x : x - y) || newestCompare(a, b)
+    })
+  }
   const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
     newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
     domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => titleOf(a).localeCompare(titleOf(b)),
