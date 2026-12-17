@@ -3,9 +3,9 @@ import { onLive } from './live'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { loadReddit, redditRequest, redditStatus, type ProxyTargets } from './reddit-client'
 const props = defineProps<{ splitTls?: boolean }>()
-const TARGETS: [keyof ProxyTargets, string][] = [['reddit', 'Reddit'], ['metatube', 'MetaTube'], ['hitomi', 'Hitomi'], ['ehentai', 'E-Hentai'], ['comics', '만화(일일툰·늑대툰)'], ['paipancon', 'paipancon(FC2 정보)']]
+const TARGETS: [keyof ProxyTargets, string][] = [['reddit', 'Reddit'], ['nyaa', 'Nyaa'], ['metatube', 'MetaTube'], ['hitomi', 'Hitomi'], ['ehentai', 'E-Hentai'], ['comics', '만화(일일툰·늑대툰)'], ['paipancon', 'paipancon(FC2 정보)']]
 const SITES = new Set<keyof ProxyTargets>(['hitomi', 'ehentai', 'comics'])
-const targets = ref<ProxyTargets>({ reddit: true, metatube: false, hitomi: false, ehentai: false, comics: false, paipancon: false })
+const targets = ref<ProxyTargets>({ reddit: true, nyaa: false, metatube: false, hitomi: false, ehentai: false, comics: false, paipancon: false })
 const enabled = ref(false), url = ref(''), username = ref(''), password = ref('')
 const busy = ref(false), message = ref('')
 type Health = { state: string; ip?: string; checked_at?: number; error?: string; active: number; last_media_error?: string }
@@ -63,7 +63,7 @@ onUnmounted(() => { disposed = true; for (const f of offs) f() })
     <label>프록시 비밀번호 · 선택<UInput v-model="password" type="password" autocomplete="new-password" :placeholder="redditStatus?.proxy?.password_set ? '등록됨 · 비워 두면 유지' : '미등록'" /></label>
     <div class="proxy-actions"><UButton type="button" variant="soft" :loading="busy" @click="save()">프록시 저장</UButton><UButton type="button" variant="soft" color="neutral" :disabled="!enabled" @click="save(true)">저장 후 연결 확인</UButton></div>
     <p class="auth-help">활성화 중 서버가 30초마다 프록시 경유 외부 연결을 확인합니다. VPN 국가·Gluetun 내부 터널 상태는 Gluetun 로그에서 확인하세요. 외부 IP는 마지막 성공 값입니다.</p>
-    <p class="auth-help">기본 꺼짐. 켜면 체크한 곳의 외부 요청(Reddit 목록·미디어, MetaTube 작품 정보, Hitomi·E-Hentai·만화 검색·표지·읽기·다운로드)을 프록시로 연결합니다. 체크하지 않은 곳은 직접 연결합니다. 체크한 곳은 VPN 연결 실패 시 직접 접속하지 않습니다. Web UI 포트는 그대로입니다.</p>
+    <p class="auth-help">기본 꺼짐. 켜면 체크한 곳의 외부 요청(Reddit 목록·미디어, MetaTube 작품 정보, Hitomi·E-Hentai·만화 검색·표지·읽기·다운로드)을 프록시로 연결합니다. Nyaa는 체크해야 Sukebei 검색이 가능하며 다운로드는 qBittorrent 네트워크 설정을 따릅니다. 그 외 체크하지 않은 곳은 직접 연결합니다. 체크한 곳은 VPN 연결 실패 시 직접 접속하지 않습니다. Web UI 포트는 그대로입니다.</p>
     <p class="auth-help">Gluetun과 같은 Docker 네트워크에서 내부 포트 8888을 사용하면 호스트의 8888 포트와 충돌하지 않습니다. 인증을 제거하려면 사용자 이름을 비워 저장하세요.</p>
     <p v-if="message" role="status">{{ message }}</p>
   </fieldset>

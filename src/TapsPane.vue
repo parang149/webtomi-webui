@@ -6,6 +6,10 @@ import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-clie
 import { codeFields, titleOf, urlTitleOf, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText, ppThumb } from './code'
 import ItemEditor from './ItemEditor.vue'
 import { buildSuggest } from './suggest'
+import WorkDetailModal from './WorkDetailModal.vue'
+import DbCollectButtons from './DbCollectButtons.vue'
+import { onLive } from './live'
+import NyaaDownload from './NyaaDownload.vue'
 import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
@@ -28,6 +32,8 @@ const page = ref(1)
 const busy = ref(false)
 const error = ref('')
 const saving = ref(new Set<string>())
+const detailMode = ref(localStorage.getItem('taps-open') === 'detail')
+watch(detailMode, v => localStorage.setItem('taps-open', v ? 'detail' : 'tab'))
 const gridView = ref(localStorage.getItem('taps-layout') === 'grid')
 watch(gridView, v => localStorage.setItem('taps-layout', v ? 'grid' : 'list'))
 const natural = (v: string) => SORTS.find(s => s.value === v)?.desc ? 'desc' : 'asc'
@@ -110,7 +116,11 @@ async function refresh() {
   if (loading) { again = true; return }
   busy.value = true
   loading = (async () => {
-    try { items.value = await loadTaps(); error.value = '' }
+    try {
+      items.value = await loadTaps()
+      if (detail.value) detail.value = items.value.find(i => i.id === detail.value?.id) || null
+      error.value = ''
+    }
     catch (e) { error.value = `목록을 불러오지 못했습니다. ${e instanceof Error ? e.message : e}` }
     finally { busy.value = false; loading = null; if (again) { again = false; void refresh() } }
   })()
@@ -168,6 +178,16 @@ async function emptyTrash() {
 
 // 상세 보기 + 품번 직접 입력
 const detail = ref<VaultItem | null>(null)
+const thumbVersions = ref<Record<string, number>>({})
+const offThumb = onLive('thumb', data => {
+  const key = JSON.parse(data).key
+  if (key) thumbVersions.value[key] = Date.now()
+})
+onBeforeUnmount(offThumb)
+function imageOf(item: VaultItem) {
+  const stamp = item.codeKey && thumbVersions.value[item.codeKey]
+  return stamp ? `/api/thumb/${encodeURIComponent(item.codeKey!)}?t=${stamp}` : thumbOf(item)
+}
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
 const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
 function searchFor(name: string) { detail.value = null; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
@@ -255,6 +275,11 @@ onBeforeUnmount(() => events?.close())
     </FilterFold>
 
     <div class="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="항목 열기 모드" class="inline-flex gap-0.5 rounded-lg bg-elevated p-0.5">
+        <UButton v-for="mode in [false, true]" :key="String(mode)" size="sm" :aria-pressed="detailMode === mode"
+          :color="detailMode === mode ? 'primary' : 'neutral'" :variant="detailMode === mode ? 'solid' : 'ghost'"
+          :icon="mode ? 'i-lucide-panel-top' : 'i-lucide-external-link'" @click="detailMode = mode">{{ mode ? '상세' : '새 탭' }}</UButton>
+      </div>
       <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; selected = new Set()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
       <span v-if="!selecting" class="text-sm text-muted">{{ visible.length.toLocaleString() }}개</span>
       <template v-if="selecting">
@@ -281,8 +306,8 @@ onBeforeUnmount(() => events?.close())
     <div v-else-if="gridView" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="저장 항목">
       <p v-if="!shown.length" class="col-span-full py-8 text-center text-muted">표시할 항목이 없습니다.</p>
       <div v-for="item in shown" :key="item.id" class="relative flex flex-col overflow-hidden rounded-lg border border-default bg-elevated/40" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
-        <button type="button" class="text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : open(item)">
-          <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
+        <button type="button" class="text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : detailMode ? showDetail(item) : open(item)">
+          <img v-if="imageOf(item)" :src="imageOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
           <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
           <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ titleOf(item) || '(제목 없음)' }}</span>
           <span v-if="item.rating != null" class="pointer-events-none absolute top-0 left-0 flex aspect-[320/216] w-full items-end p-1.5"><span class="rounded-md bg-black/65 px-1.5 text-xs font-semibold text-[#f5b301] tabular-nums">★{{ item.rating }}</span></span>
@@ -301,7 +326,7 @@ onBeforeUnmount(() => events?.close())
       <li v-for="item in shown" :key="item.id" class="flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-elevated" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
         <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
         <span class="grid size-7 shrink-0 place-items-center rounded-md bg-accented text-xs font-bold text-toned" aria-hidden="true">{{ (domain(item.url).replace(/^www\./, '').charAt(0) || '#').toUpperCase() }}</span>
-        <button type="button" class="min-w-0 flex-1 text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : open(item)">
+        <button type="button" class="min-w-0 flex-1 text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : detailMode ? showDetail(item) : open(item)">
           <span class="block truncate font-medium">{{ titleOf(item) || '(제목 없음)' }}</span>
           <span class="block truncate text-xs text-muted">{{ sub(item) }}</span>
         </button>
@@ -314,17 +339,32 @@ onBeforeUnmount(() => events?.close())
       <UPagination v-model:page="page" :total="visible.length" :items-per-page="PER_PAGE" :sibling-count="1" size="sm" show-edges />
     </div>
 
-    <UModal v-model:open="detailOpen" title="상세 정보" :ui="{ description: 'pe-10' }" :description="titleOf(detail) || '(제목 없음)'">
+    <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
       <template #body>
-        <div v-if="detail" class="taps-detail">
-          <img v-if="thumbOf(detail)" :src="thumbOf(detail)" alt="" referrerpolicy="no-referrer" />
-          <a v-if="detail.url" :href="detail.url" target="_blank" rel="noreferrer noopener" class="text-primary hover:underline after:content-['_↗'] after:text-xs" :title="detail.url">새 탭에서 열기</a>
-          <StarRating :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" />
-          <dl><template v-for="[k, v] in detailRows(detail)" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="(u, ui) in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline after:content-['_↗'] after:text-xs" :title="u">{{ linkText(k, u, ui, v.split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
-          <UButton icon="i-lucide-pencil" variant="soft" class="self-start" @click="editorOpen = true">편집</UButton>
+        <div v-if="detail" class="fc2-g">
+          <div class="side">
+            <img v-if="imageOf(detail)" :src="imageOf(detail)" alt="" referrerpolicy="no-referrer" />
+            <div class="flex flex-wrap gap-2">
+              <UButton v-if="detail.url" icon="i-lucide-external-link" variant="soft" @click="open(detail)">새 탭에서 열기</UButton>
+              <UButton icon="i-lucide-pencil" variant="soft" color="neutral" @click="editorOpen = true">편집</UButton>
+            </div>
+            <dl class="mini"><dt>별점</dt><dd><StarRating :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></dd></dl>
+          </div>
+          <dl class="main">
+            <dt>품번</dt><dd>{{ detail.code || detail.codeKey || '품번 없음' }}</dd>
+            <dt>업로드 날짜</dt><dd>{{ detail.supjav?.date || detail.fc2?.date || '날짜 미상' }}</dd>
+            <dt>상태</dt><dd>{{ STATUS[detail.status] }}</dd>
+          </dl>
+          <dl class="sub"><template v-for="[k, v] in detailRows(detail).filter(([k]) => !['품번', '포스트 날짜', '상태'].includes(k))" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="(u, ui) in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline" :title="u">{{ linkText(k, u, ui, v.split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
+          <div v-if="detail.codeKey && !detail.deletedAt" class="flex flex-wrap gap-2">
+            <DbCollectButtons :key="detail.codeKey" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
+              :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
+          </div>
+          <NyaaDownload v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+          <p v-else-if="!detail.deletedAt" class="text-muted">다운로드하려면 편집에서 품번을 입력하세요.</p>
         </div>
       </template>
-    </UModal>
+    </WorkDetailModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
     <UModal v-model:open="editOpen" title="메모 / 태그" :description="titleOf(editing) || '(제목 없음)'">
       <template #body>
@@ -351,10 +391,5 @@ onBeforeUnmount(() => events?.close())
 </template>
 
 <style scoped>
-.taps-detail{display:grid;gap:10px;font-size:14px}
-.taps-detail img{width:100%;max-height:240px;object-fit:contain;border-radius:8px;background:var(--canvas)}
-.taps-detail a{color:var(--ui-primary);overflow-wrap:anywhere}
-.taps-detail dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}
-.taps-detail dt{color:var(--muted)}
-.taps-detail dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.fc2-g dd{white-space:pre-line;overflow-wrap:anywhere}
 </style>

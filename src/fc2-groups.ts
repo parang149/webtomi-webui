@@ -82,7 +82,7 @@ export function copyText(text: string, what: string, toast: { add: (t: any) => v
 }
 
 /** 작품 정보 재수집(⋮ 메뉴·상세창 공용). 성공하면 true */
-export async function refetchOne(g: Group, toast: { add: (t: any) => void }): Promise<boolean> {
+export async function refetchOne(g: Pick<Group, 'key' | 'code'>, toast: { add: (t: any) => void }): Promise<boolean> {
   toast.add({ title: `${g.code} 작품 정보를 다시 가져오는 중…`, duration: 1500 })
   const r = await fetch(`/api/meta/refetch/${encodeURIComponent(g.key)}`, { method: 'POST' }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}

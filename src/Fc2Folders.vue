@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import { editTaps } from './vault-client'
+import FolderRow from './FolderRow.vue'
 import MetaTubeSettings from './MetaTubeSettings.vue'
 const toast = useToast()
 // db: DB 모드의 DB 제작 폴더(라이브러리에 안 보이고 스캔만, docs/fc2-db-mode-plan.md)
@@ -11,7 +12,7 @@ const dq = props.db ? '?db=1' : ''
 
 type Root = { id?: number; name: string; path: string; enabled: boolean; scannedAt?: number | null; files?: number; coded?: number; noCode?: number; size?: number; gone?: number; readonly?: boolean | null }
 type Scan = { orphans?: { id: string; code: string | null; title: string | null }[]; probed: number; probe_total: number; running: boolean; created?: number; root: string | null; files: number; finished_at: number | null; errors: string[] }
-type Dirs = { path: string; parent: string | null; dirs: { name: string; path: string }[]; readonly: boolean | null }
+
 
 const roots = ref<Root[]>([])
 const saved = ref('[]') // 처음엔 '변경 없음'(서버 목록을 그대로 채움)
@@ -66,27 +67,10 @@ async function startScan() {
 const add = () => roots.value.push({ name: roots.value.length ? `폴더 ${roots.value.length + 1}` : '미분류', path: '', enabled: true })
 const remove = (i: number) => roots.value.splice(i, 1)
 
-// 폴더 선택 창: 서버가 보는 폴더(폴더 이름만, 읽기만)
-const picker = ref<{ index: number; dirs?: Dirs; input: string; error: string; loading: boolean }>()
-async function browse(path: string) {
-  if (!picker.value) return
-  picker.value.loading = true; picker.value.error = ''
-  try {
-    const r = await fetch(`/api/fs/dirs?path=${encodeURIComponent(path)}`)
-    if (!r.ok) throw new Error(await errorOf(r))
-    picker.value.dirs = await r.json()
-    picker.value.input = picker.value.dirs!.path
-  } catch (e) { picker.value.error = e instanceof Error ? e.message : '폴더를 열 수 없습니다.' }
-  finally { picker.value.loading = false }
-}
-function openPicker(index: number) {
-  picker.value = { index, input: '', error: '', loading: false }
-  browse(roots.value[index].path)
-}
-function choose() {
-  if (!picker.value?.dirs?.path) return
-  roots.value[picker.value.index].path = picker.value.dirs.path
-  picker.value = undefined
+async function listDirs(path: string) {
+  const r = await fetch(`/api/fs/dirs?path=${encodeURIComponent(path)}`)
+  if (!r.ok) throw new Error(await errorOf(r))
+  return r.json()
 }
 
 // 잘못 만든 기록 → 휴지통(되살리기 가능)
@@ -110,13 +94,9 @@ async function trashOrphans() {
     <p class="auth-help">서버가 이 폴더들을 <b>읽기만</b> 합니다(파일을 만들거나 옮기거나 지우지 않음). Docker에서는 영상 폴더를 읽기 전용(<code>:ro</code>)으로 연결하세요.</p>
     <ol class="root-list">
       <li v-for="(root, i) in roots" :key="root.id ?? `new-${i}`">
-        <div class="root-row">
+        <FolderRow v-model:name="root.name" v-model:path="root.path" :busy="busy" :browse="listDirs" @remove="remove(i)">
           <USwitch v-model="root.enabled" :aria-label="`${root.name} 사용`" />
-          <UInput v-model="root.name" maxlength="40" class="w-28" aria-label="폴더 이름" />
-          <UInput v-model="root.path" placeholder="경로" class="flex-1 min-w-0" aria-label="폴더 경로" />
-          <UButton type="button" variant="soft" icon="i-lucide-folder-open" :disabled="busy" @click="openPicker(i)">선택</UButton>
-          <UButton type="button" variant="ghost" color="neutral" square icon="i-lucide-x" :disabled="busy" :aria-label="`${root.name} 빼기`" @click="remove(i)" />
-        </div>
+        </FolderRow>
         <p v-if="root.id" class="auth-help">
           파일 {{ (root.files ?? 0).toLocaleString() }}개 · 품번 있음 {{ (root.coded ?? 0).toLocaleString() }} · 품번 없음 {{ (root.noCode ?? 0).toLocaleString() }} · {{ size(root.size) }}<template v-if="root.gone"> · 사라짐 {{ root.gone.toLocaleString() }}</template>
           · 마지막 스캔 {{ when(root.scannedAt) }}
@@ -147,30 +127,6 @@ async function trashOrphans() {
     </details>
     <MetaTubeSettings v-if="!db" />
 
-    <UModal :open="!!picker" title="서버 폴더 선택" description="서버(컨테이너)가 보는 폴더입니다. 폴더 이름만 읽습니다." @update:open="v => { if (!v) picker = undefined }">
-      <template #body>
-        <div v-if="picker" class="picker">
-          <div class="picker-path">
-            <UButton type="button" variant="ghost" color="neutral" square icon="i-lucide-arrow-up" :disabled="picker.loading || picker.dirs?.parent == null" aria-label="위로" @click="browse(picker.dirs!.parent!)" />
-            <UInput v-model="picker.input" class="flex-1 min-w-0" placeholder="경로 직접 입력" aria-label="경로" @keydown.enter.prevent="browse(picker.input)" />
-            <UButton type="button" variant="soft" :disabled="picker.loading" @click="browse(picker.input)">이동</UButton>
-          </div>
-          <p v-if="picker.loading" role="status" class="auth-help"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 불러오는 중…</p>
-          <p v-if="picker.error" role="alert" class="auth-help">{{ picker.error }}</p>
-          <p v-if="picker.dirs?.readonly === true" class="auth-help">읽기 전용 연결입니다.</p>
-          <ul class="picker-list" :aria-busy="picker.loading">
-            <li v-for="d in picker.dirs?.dirs || []" :key="d.path">
-              <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-folder" class="w-full justify-start" @click="browse(d.path)">{{ d.name }}</UButton>
-            </li>
-            <li v-if="picker.dirs && !picker.dirs.dirs.length" class="auth-help">하위 폴더 없음</li>
-          </ul>
-        </div>
-      </template>
-      <template #footer>
-        <UButton type="button" variant="ghost" color="neutral" @click="picker = undefined">취소</UButton>
-        <UButton type="button" :disabled="!picker?.dirs?.path || picker.loading" @click="choose">이 폴더 선택</UButton>
-      </template>
-    </UModal>
   </section>
 </template>
 
@@ -178,12 +134,8 @@ async function trashOrphans() {
 .fc2-folders{display:grid;gap:10px;margin-top:16px}
 .fc2-folders h3{margin:0}
 .root-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.root-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .root-actions{display:flex;gap:8px;flex-wrap:wrap}
 .scan-errors{margin:0;padding-left:18px;font-size:.85rem;color:var(--ui-error)}
 .no-code ul{max-height:260px;overflow:auto;margin:6px 0 0;padding-left:18px;font-size:.85rem;word-break:break-all}
 .root-name{color:var(--ui-text-muted)}
-.picker{display:grid;gap:8px}
-.picker-path{display:flex;gap:6px;align-items:center}
-.picker-list{list-style:none;margin:0;padding:0;max-height:50vh;overflow:auto}
 </style>

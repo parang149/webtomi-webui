@@ -8,6 +8,7 @@ import App from './App.vue'
 import SettingsPane from './SettingsPane.vue'
 import RedditSettings from './RedditSettings.vue'
 import Fc2Settings from './Fc2Settings.vue'
+import NyaaSettings from './NyaaSettings.vue'
 import DbSettings from './DbSettings.vue'
 import { loadFc2DbMode } from './fc2-db-mode'
 import RedditPullDebug from './RedditPullDebug.vue'
@@ -42,7 +43,7 @@ const settingsTitle = ref<HTMLHeadingElement>()
 const settingsButton = ref<HTMLButtonElement>()
 let appScroll = 0
 const currentPassword=ref(''), newPassword=ref(''), confirmPassword=ref('')
-const settingsTabs = [{ key: 'security', label: '접속·보안' }, { key: 'network', label: '네트워크' }, { key: 'reddit', label: 'Reddit' }, { key: 'api', label: 'API' }, { key: 'download', label: '다운로드' }, { key: 'library', label: '라이브러리' }, { key: 'trash', label: '휴지통' }, { key: 'fc2', label: 'FC2' }, { key: 'db', label: 'DB' }, { key: 'logs', label: '로그' }, { key: 'cache', label: '온라인 읽기' }, { key: 'search', label: '검색' }, { key: 'debug', label: '디버그' }, { key: 'about', label: '정보' }] as const
+const settingsTabs = [{ key: 'security', label: '접속·보안' }, { key: 'network', label: '네트워크' }, { key: 'reddit', label: 'Reddit' }, { key: 'nyaa', label: 'Nyaa' }, { key: 'api', label: 'API' }, { key: 'download', label: '다운로드' }, { key: 'library', label: '라이브러리' }, { key: 'trash', label: '휴지통' }, { key: 'fc2', label: 'FC2' }, { key: 'db', label: 'DB' }, { key: 'logs', label: '로그' }, { key: 'cache', label: '온라인 읽기' }, { key: 'search', label: '검색' }, { key: 'debug', label: '디버그' }, { key: 'about', label: '정보' }] as const
 const section = ref<typeof settingsTabs[number]['key']>('security')
 watch(section, k => { if (settingsOpen.value && !(k === 'db' && location.hash.startsWith('#settings/db'))) history.replaceState(history.state, '', `#settings/${k}`) })
 let loading=false
@@ -195,6 +196,7 @@ onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.remove
         <div :key="section" class="settings-content" role="region" aria-labelledby="settings-section-title">
           <h2 id="settings-section-title">{{ settingsTabs.find(tab => tab.key === section)?.label }}</h2>
           <RedditSettings v-if="section === 'reddit'" />
+          <NyaaSettings v-else-if="section === 'nyaa'" />
           <Fc2Settings v-else-if="section === 'fc2'" />
           <DbSettings v-else-if="section === 'db'" />
           <WebuiAbout v-else-if="section === 'about'" />

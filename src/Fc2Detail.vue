@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import WorkDetailModal from './WorkDetailModal.vue'
 // FC2 작품 상세창(docs/fc2-detail-split-plan.md): 라이브러리·DB 보기·설정 › DB 배우 탭 공용. 재생 창·편집 창 포함
-import { coalesce, onLive } from './live'
+import DbCollectButtons from './DbCollectButtons.vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { codeFields, urlTitleOf, fmtDuration, ppThumb, srcOf, SRC_COLOR, tagSrc } from './code'
 import ItemEditor from './ItemEditor.vue'
@@ -13,7 +14,7 @@ import { useSwipeFollow } from './swipe-follow'
 import { useBackGuard } from './back-guard'
 import BackConfirm from './BackConfirm.vue'
 import DeleteConfirm from './DeleteConfirm.vue'
-import { copyText, fname as name, refetchOne, shownTitle, type File, type Group, type Watch } from './fc2-groups'
+import { copyText, fname as name, shownTitle, type File, type Group, type Watch } from './fc2-groups'
 import type { Facet } from './FacetBar.vue'
 import { sendToTrash } from './trash-client'
 const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
@@ -24,7 +25,6 @@ const emit = defineEmits<{ close: []; step: [d: number]; filter: [key: keyof Fac
 const g = computed(() => props.group)
 const { backAsk, backLeave, backStay } = useBackGuard(() => !!g.value, () => emit('close'))
 const toast = useToast()
-const mobile = ref(window.matchMedia('(max-width: 639px)').matches)
 
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }
 // 세로 4K 등 높이 2304 넘는 H.264는 iPhone이 제대로 못 풂(2026-12 확인, HEVC로 바꾸면 됨)
@@ -182,33 +182,6 @@ async function delWork() {
   if (!r?.ok) { toast.add({ title: '삭제하지 못했습니다.', color: 'error' }); return }
   delOpen.value = false; editorOpen.value = false; toast.add({ title: 'DB에서 삭제했습니다.' }); emit('changed'); emit('close')
 }
-async function detailRefetch() { const x = g.value; if (!x) return; dBusy.value = 'refetch'; try { if (await refetchOne(x, toast)) emit('changed') } finally { dBusy.value = '' } }
-// FC2HUB·supjav에서 이 작품 하나 받기(서버 작업): 끝날 때까지 2초마다 확인
-const SITE_NAME: Record<string, string> = { supjav: 'supjav', javten: 'FC2HUB' }
-let bTimer = 0
-async function detailFetch(site: string) {
-  const x = g.value; if (!x?.code) return
-  const target = localStorage.getItem('fc2-cmd-target') || 'auto'
-  const r = await fetch('/api/vault-batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ site, codes: [x.code], target: target === 'auto' ? null : target }) }).catch(() => null)
-  const d = await r?.json().catch(() => ({})) ?? {}
-  if (!r?.ok) { toast.add({ title: d.error || '받기를 시작하지 못했습니다', color: 'error' }); return }
-  dBusy.value = site
-  const poll = async () => {
-    const b = await fetch('/api/vault-batch').then(r => r.ok ? r.json() : null).catch(() => null)
-    if (b?.running && b.id === d.id) return // 다음 jobs 알림 때
-    offBatch(); dBusy.value = ''
-    if (b && b.id === d.id) {
-      localStorage.setItem('fc2-batch-seen', b.id)
-      toast.add({ title: `${SITE_NAME[site]}에서 받기 끝 · 받음 ${b.ok} · 없음 ${b.missing} · 실패 ${b.error}${b.message ? ` · ${b.message}` : ''}`, color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
-    }
-    emit('changed')
-  }
-  offBatch(); offBatch = onLive('jobs', coalesce(poll))
-  bTimer = window.setTimeout(poll, 1000)
-}
-let offBatch = () => {}
-onUnmounted(() => { window.clearTimeout(bTimer); offBatch() })
-
 // 넘기기: 스크롤 위치(설정 › 디버그 fc2-detail-scroll keep이면 유지)
 const dBody = ref<HTMLElement>()
 let stick = false, keep: { bottom: boolean; top: number } | null = null
@@ -227,14 +200,13 @@ watch(() => g.value?.key, () => {
 function onThumb() { if (!stick) return; stick = false; const box = dBody.value?.closest('[data-slot="body"]') as HTMLElement | null | undefined; if (box) box.scrollTop = box.scrollHeight }
 function onKey(e: KeyboardEvent) { if (!g.value || !props.nav) return; const d = keyStep(e); if (d) { e.preventDefault(); go(d) } }
 useSwipeFollow(dBody, d => !!props.nav && !!g.value && !dBusy.value && !editorOpen.value && !playing.value && props.nav.index + d >= 0 && props.nav.index + d < props.nav.total, d => go(d))
-const mq = window.matchMedia('(max-width: 639px)'); const onMq = () => { mobile.value = mq.matches }
-onMounted(() => { window.addEventListener('keydown', onKey); mq.addEventListener('change', onMq) })
-onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEventListener('change', onMq) })
+onMounted(() => { window.addEventListener('keydown', onKey) })
+onUnmounted(() => { window.removeEventListener('keydown', onKey) })
 </script>
 
 <template>
   <div class="contents">
-    <UModal :open="!!g" :title="shownTitle(g)" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }" @update:open="v => { if (!v) emit('close') }">
+    <WorkDetailModal :open="!!g" :title="shownTitle(g)" @update:open="v => { if (!v) emit('close') }">
       <template v-if="g && nav" #footer><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="nav.index <= 0 || !!dBusy" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="nav.index >= nav.total - 1 || !!dBusy" @click="go(1)" /></template>
       <template #body>
         <div v-if="g" ref="dBody" class="fc2-g">
@@ -287,16 +259,12 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
           <div class="flex flex-wrap gap-2">
             <UButton v-if="g.info?.item" size="sm" variant="soft" icon="i-lucide-pencil" @click="editorOpen = true">편집</UButton>
             <template v-else><UButton size="sm" variant="soft" icon="i-lucide-pencil" @click="askCode">품번 넣기</UButton><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-file-plus" :loading="regBusy" @click="register">품번 없이 작품으로 등록</UButton></template>
-            <UButton v-if="g.code" size="sm" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'refetch'" :disabled="!!dBusy && dBusy !== 'refetch'" @click="detailRefetch()">{{ dBusy === 'refetch' ? '가져오는 중…' : '작품 정보 재수집' }}</UButton>
-            <template v-if="g.code && g.site === 'fc2'">
-              <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'javten'" :disabled="(!!dBusy && dBusy !== 'javten')" @click="detailFetch('javten')">{{ dBusy === 'javten' ? '가져오는 중…' : 'FC2HUB에서 받기' }}</UButton>
-              <UButton size="sm" variant="soft" icon="i-lucide-download" :loading="dBusy === 'supjav'" :disabled="(!!dBusy && dBusy !== 'supjav')" @click="detailFetch('supjav')">{{ dBusy === 'supjav' ? '가져오는 중…' : 'supjav에서 받기' }}</UButton>
-            </template>
+            <DbCollectButtons v-if="g.code" v-model:busy="dBusy" :code="g.code" :code-key="g.key" :fc2="g.site === 'fc2'" @changed="emit('changed')" />
             <UDropdownMenu v-if="trashable && g.files.length" :items="[{ label: '작품 전체 휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => trashFiles(g!, g!.files) }]" :content="{ align: 'end' }"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-ellipsis-vertical" aria-label="더 보기" /></UDropdownMenu>
           </div>
         </div>
       </template>
-    </UModal>
+    </WorkDetailModal>
     <ItemEditor v-model:open="editorOpen" :item="g?.info?.item || null" :busy="saving" :suggest="suggest" :img-src="ppThumb" :frame-base="frameBase" :upload-url="g?.info?.item && g?.key ? `/api/thumb/${encodeURIComponent(g.key)}/upload` : undefined" @uploaded="thumbUp = true" :fetch-url="g?.info?.item && g?.key ? fetchUrl : undefined" @save="saveItem" @clear-frames="clearFrames"><template #extra><UButton v-if="g?.info?.item" type="button" icon="i-lucide-trash-2" variant="ghost" color="error" class="me-auto" @click="delOpen = true">DB에서 삭제</UButton></template></ItemEditor>
     <UModal :open="!!playing" :title="playing ? name(playing.path) : ''" :ui="{ content: 'sm:max-w-5xl', title: 'pe-10' }" @update:open="v => { if (!v) playing = undefined }">
       <template #body><Fc2Player v-if="playing" :id="playing.id" :name="name(playing.path)" @watched="onWatched"><template v-if="trashable && playingGroup" #menu><UDropdownMenu :items="[{ label: '이 파일 휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => { if (playing && playingGroup) void trashFiles(playingGroup, [playing]) } }]" :content="{ align: 'end' }"><UButton size="xs" variant="soft" color="neutral" icon="i-lucide-ellipsis-vertical" aria-label="더 보기" /></UDropdownMenu></template></Fc2Player>
@@ -309,21 +277,6 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey); mq.removeEvent
 
 <style scoped>
 .player-rating{display:flex;justify-content:center;margin-top:10px}
-.fc2-g dd a{color:var(--ui-primary)}
-.fc2-g dd a:hover{text-decoration:underline}
-.fc2-g dd a::after{content:' ↗';font-size:.8em}
-.fc2-g{display:grid;gap:12px}
-.side{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start;min-width:0}
-.side>img{max-width:100%;max-height:60vh;object-fit:contain;justify-self:start;width:auto}
-.fc2-g .mini{grid-template-columns:5em 1fr;align-items:center}
-.fc2-g .sub{font-size:.8rem;padding-top:8px;border-top:1px solid var(--ui-border)}
-.fc2-g .sub dd{color:var(--ui-text-muted)}
-.fc2-g .main dt{min-width:5em}
-@media(min-width:640px){.fc2-g{grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:start}.fc2-g>:not(.side):not(.main){grid-column:1/-1}}
-.fc2-g img{width:100%;border-radius:8px}
-.fc2-g dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;font-size:.9rem}
-.fc2-g dt{color:var(--ui-text-muted)}
-.fc2-g dd{margin:0;word-break:break-all}
 .tag-list{display:flex;flex-wrap:wrap;gap:4px}
 .file-line{font-size:.85rem}
 .play-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
