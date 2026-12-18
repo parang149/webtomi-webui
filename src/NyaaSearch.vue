@@ -6,12 +6,14 @@ import { onLive } from './live'
 import { thumbOf, titleOf } from './code'
 import WorkDetailModal from './WorkDetailModal.vue'
 import NyaaDownload from './NyaaDownload.vue'
+import NyaaPlay from './NyaaPlay.vue'
 
 const input = ref('')
 const query = ref('')
 const page = ref(1)
 const next = ref(false)
 const busy = ref(false)
+const download = ref<InstanceType<typeof NyaaDownload>>()
 const error = ref('')
 const results = ref<SearchHit[]>()
 const selected = ref<SearchHit>()
@@ -153,8 +155,14 @@ watch(selected, (hit, _, cleanup) => {
     <WorkDetailModal :open="!!selected" title="토렌트 상세" @update:open="open => { if (!open) selected = undefined }">
       <template #body>
         <div v-if="selected" class="fc2-g">
-          <div v-if="work && thumbOf(work)" class="side"><img :src="thumbOf(work)" alt="" referrerpolicy="no-referrer" /></div>
-          <dl :class="{ main: work && thumbOf(work) }">
+          <div v-if="(work && thumbOf(work)) || download?.transfer?.done" class="side">
+            <img v-if="work && thumbOf(work)" :src="thumbOf(work)" alt="" referrerpolicy="no-referrer" />
+            <div class="flex flex-wrap gap-2">
+              <UButton v-if="work?.url && /^https?:/.test(work.url)" :to="work.url" target="_blank" icon="i-lucide-external-link" variant="soft">새 탭에서 열기</UButton>
+              <NyaaPlay v-if="download?.transfer?.done" :key="selected.key" :code-key="selected.key" />
+            </div>
+          </div>
+          <dl :class="{ main: (work && thumbOf(work)) || download?.transfer?.done }">
             <dt>이름</dt><dd :class="titleColor(selected)">{{ selected.title }}</dd>
             <dt>품번</dt><dd>{{ selected.code || '품번 없음' }}</dd>
             <template v-if="work"><dt>DB</dt><dd>{{ titleOf(work) || work.code }}</dd></template>
@@ -163,7 +171,7 @@ watch(selected, (hit, _, cleanup) => {
             <dt>시드 / 리치</dt><dd>{{ selected.seeds }} / {{ selected.peers }}</dd>
             <dt>완료 수</dt><dd>{{ selected.completed }}</dd>
           </dl>
-          <NyaaDownload :key="selected.hash" :code-key="selected.key" :hit="selected" />
+          <NyaaDownload ref="download" :key="selected.hash" :code-key="selected.key" :hit="selected" />
         </div>
       </template>
     </WorkDetailModal>

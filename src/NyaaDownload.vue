@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import NyaaPlay from './NyaaPlay.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import FolderRow from './FolderRow.vue'
@@ -18,6 +17,7 @@ const results = ref<Result[]>()
 const loading = ref(false)
 const sending = ref('')
 const transfer = ref<Transfer | null>()
+defineExpose({ transfer })
 const error = ref('')
 const refresh = coalesce(async () => {
   const next = await nyaa<Transfer | null>('progress', { key: props.codeKey })
@@ -81,10 +81,7 @@ async function download(hash: string) {
 <template>
   <section class="grid min-w-0 gap-3 border-t border-default pt-3">
     <p v-if="warning" role="status" class="text-warning">{{ warning }}</p>
-    <div v-if="transfer?.done" class="flex items-center gap-3">
-      <span role="status" class="font-semibold text-success">✓ 다운로드 완료</span>
-      <NyaaPlay :code-key="codeKey" />
-    </div>
+    <p v-if="transfer?.done" role="status" class="font-semibold text-success">✓ 다운로드 완료</p>
     <template v-else-if="transfer">
       <h3 class="font-semibold">다운로드 현황</h3>
       <NyaaProgress :items="[transfer]" />

@@ -13,6 +13,11 @@ function listDirs(path: string) {
     url: config.value?.url, username: config.value?.username, password: password.value, path,
   })
 }
+async function serverDirs(path: string) {
+  const response = await fetch('/api/fs/dirs?path=' + encodeURIComponent(path))
+  if (!response.ok) throw new Error('서버 폴더를 열 수 없습니다.')
+  return response.json()
+}
 onMounted(async () => {
   try { config.value = await nyaa<NyaaSettings>('settings') }
   catch (e) { error.value = String(e) }
@@ -52,6 +57,16 @@ async function submit(test: boolean) {
       <p class="text-sm text-muted">qBittorrent 컨테이너에서 보이는 절대 경로를 입력하세요. 이름은 TAPS 다운로드 버튼에 표시됩니다.</p>
       <FolderRow v-for="(slot, i) in config.slots" :key="i" v-model:name="slot.name" v-model:path="slot.path"
         source="qBittorrent" :busy="busy" :browse="listDirs" @remove="config.slots.splice(i, 1)" />
+      <strong class="mt-2">재생 경로 매핑</strong>
+      <p class="text-sm text-muted">같은 폴더가 다르게 보일 때만 두 경로를 지정하세요. 경로가 같으면 둘 다 비워 두세요. 영상은 활성 FC2 라이브러리 안에 있어야 합니다.</p>
+      <UFormField label="qBittorrent 경로" help="예시 /data">
+        <FolderRow path-only :path="config.qbitRoot || ''" @update:path="config.qbitRoot = $event"
+          source="qBittorrent" :busy="busy" :browse="listDirs" />
+      </UFormField>
+      <UFormField label="서버 경로" help="예시 /videos">
+        <FolderRow path-only :path="config.serverRoot || ''" @update:path="config.serverRoot = $event"
+          :busy="busy" :browse="serverDirs" />
+      </UFormField>
       <div class="flex gap-2">
         <UButton variant="soft" color="neutral" @click="submit(true)">연결 확인</UButton>
         <UButton @click="submit(false)">저장</UButton>

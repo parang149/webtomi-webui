@@ -1,5 +1,5 @@
 export type Slot = { id: string; name: string; path: string }
-export type NyaaSettings = { url: string; username: string; passwordSet: boolean; slots: Slot[]; recent?: string[] }
+export type NyaaSettings = { url: string; username: string; passwordSet: boolean; qbitRoot?: string; serverRoot?: string; slots: Slot[]; recent?: string[] }
 export type Result = { kind?: 'normal' | 'trusted' | 'remake'; hash: string; title: string; size: string; seeds: number; peers: number }
 
 export type SearchHit = Result & { sourcePage?: { query: string; page: number }; key: string; code: string | null; date: string; completed: number }

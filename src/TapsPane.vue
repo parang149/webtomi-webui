@@ -10,6 +10,7 @@ import WorkDetailModal from './WorkDetailModal.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import { onLive } from './live'
 import NyaaDownload from './NyaaDownload.vue'
+import NyaaPlay from './NyaaPlay.vue'
 import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
@@ -32,6 +33,7 @@ const sort = ref(SORTS.find(s => s.value === localStorage.getItem('taps-sort'))?
 const search = ref('')
 const page = ref(1)
 const busy = ref(false)
+const download = ref<InstanceType<typeof NyaaDownload>>()
 const error = ref('')
 const saving = ref(new Set<string>())
 const detailMode = ref(localStorage.getItem('taps-open') === 'detail')
@@ -365,6 +367,7 @@ onBeforeUnmount(() => { offVault(); offSync() })
             <img v-if="imageOf(detail)" :src="imageOf(detail)" alt="" referrerpolicy="no-referrer" />
             <div class="flex flex-wrap gap-2">
               <UButton v-if="detail.url" icon="i-lucide-external-link" variant="soft" @click="open(detail)">새 탭에서 열기</UButton>
+              <NyaaPlay v-if="detail.codeKey && download?.transfer?.done" :key="detail.codeKey" :code-key="detail.codeKey" />
               <UButton icon="i-lucide-pencil" variant="soft" color="neutral" @click="editorOpen = true">편집</UButton>
             </div>
             <dl class="mini"><dt>별점</dt><dd><StarRating :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></dd></dl>
@@ -379,7 +382,7 @@ onBeforeUnmount(() => { offVault(); offSync() })
             <DbCollectButtons :key="detail.codeKey" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
               :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
           </div>
-          <NyaaDownload v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+          <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
           <p v-else-if="!detail.deletedAt" class="text-muted">다운로드하려면 편집에서 품번을 입력하세요.</p>
         </div>
       </template>
