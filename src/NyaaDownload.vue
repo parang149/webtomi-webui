@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
-import FolderRow from './FolderRow.vue'
+import NyaaPath from './NyaaPath.vue'
 import NyaaProgress from './NyaaProgress.vue'
-import { nyaa, titleColor, type SearchHit, type Slot, type Result, type NyaaSettings, type Transfer } from './nyaa'
+import { nyaa, titleColor, type SearchHit, type Slot, type Result, type Transfer } from './nyaa'
 const props = defineProps<{ codeKey: string; hit?: SearchHit }>()
-const slots = ref<Slot[]>([])
-const recent = ref<string[]>([])
-const temporary = ref<Slot>({ name: '임시 경로', id: '', path: '' })
 const warning = ref('')
-function listDirs(path: string) {
-  return nyaa<{ path: string; parent: string | null; dirs: { name: string; path: string }[] }>('dirs', { path })
-}
 const selected = ref<Slot>()
 const results = ref<Result[]>()
 const loading = ref(false)
@@ -36,12 +30,6 @@ const off = [onLive('nyaa', data => { const event = JSON.parse(data); if (event.
 onUnmounted(() => off.forEach(stop => stop()))
 onMounted(async () => {
   void refresh().finally(() => { if (transfer.value === undefined) transfer.value = null })
-  try {
-    const settings = await nyaa<NyaaSettings>('settings')
-    slots.value = settings.slots
-    recent.value = settings.recent ?? []
-  }
-  catch (e) { error.value = String(e) }
 })
 async function choose(slot: Slot) {
   if (sending.value) return
@@ -88,18 +76,7 @@ async function download(hash: string) {
     </template>
     <template v-else-if="transfer === null">
     <h3 class="font-semibold">다운로드</h3>
-    <div class="flex flex-wrap gap-2">
-      <UButton v-for="s in slots" :key="s.id" :title="s.path" :aria-pressed="s.id === selected?.id"
-        :disabled="!!sending" :variant="s.id === selected?.id ? 'solid' : 'soft'" @click="choose(s)">{{ s.name }}</UButton>
-      <UButton :variant="selected === temporary ? 'solid' : 'soft'" :disabled="!!sending" @click="choose(temporary)">임시 경로</UButton>
-    </div>
-    <template v-if="selected === temporary">
-      <USelect v-if="recent.length" :items="recent" :model-value="recent.includes(temporary.path) ? temporary.path : undefined"
-        placeholder="최근 임시 경로" aria-label="최근 임시 경로" :disabled="!!sending" class="w-full min-w-0"
-        @update:model-value="path => { if (path) temporary.path = path }" />
-      <FolderRow v-model:path="temporary.path" path-only source="qBittorrent" :busy="!!sending" :browse="listDirs" />
-    </template>
-    <p v-if="selected?.path" class="text-xs text-muted break-all">저장 위치 · {{ selected.path }}</p>
+    <NyaaPath :busy="!!sending" :selected="selected" @choose="choose" />
     <UButton v-if="hit && selected" :disabled="!selected.path.trim()" class="justify-self-start" icon="i-lucide-download" :loading="!!sending" @click="download(hit.hash)">다운로드</UButton>
     <p v-if="loading" role="status">Sukebei 검색 중…</p>
     <p v-if="error" role="alert" class="text-error">{{ error }}</p>

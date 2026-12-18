@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-defineProps<{ title: string }>()
+defineProps<{ title: string; titleClass?: string }>()
 const open = defineModel<boolean>('open', { required: true })
 const mq = window.matchMedia('(max-width: 639px)')
 const mobile = ref(mq.matches)
@@ -11,7 +11,7 @@ onUnmounted(() => mq.removeEventListener('change', resize))
 
 <template>
   <UModal v-model:open="open" :title="title" :fullscreen="mobile"
-    :ui="{ content: 'sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }">
+    :ui="{ content: 'sm:max-w-3xl', title: 'pe-10 ' + (titleClass || ''), footer: 'justify-center gap-3 py-2' }">
     <template #body><slot name="body" /></template>
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
   </UModal>

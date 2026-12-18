@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 
 export type VaultItem = {
+  meta?: import('./code').MetaInfo | null
   id: string; url: string; title: string; status: 'unread' | 'reviewing' | 'done'; note: string; tags: string[]
   createdAt: number; updatedAt: number; completedAt: number | null; deletedAt: number | null
   supjav?: { id?: string; thumb?: string | null; date?: string | null; seq?: number }

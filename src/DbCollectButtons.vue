@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onUnmounted } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 import { coalesce, onLive } from './live'
 import { refetchOne } from './fc2-groups'
-const props = defineProps<{ codeKey: string; code: string; fc2: boolean }>()
+const props = defineProps<{ codeKey: string; code: string; fc2: boolean; auto?: boolean }>()
+onMounted(() => { if (props.auto) void detailRefetch() })
 const emit = defineEmits<{ changed: [] }>()
 const dBusy = defineModel<string>('busy', { default: '' })
 const toast = useToast()

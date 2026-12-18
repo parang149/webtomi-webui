@@ -3,9 +3,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SortSelect from './SortSelect.vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, titleOf, urlTitleOf, detailRows, newestCompare, thumbOf, LINK_ROWS, linkText, ppThumb } from './code'
+import { codeFields, titleOf, urlTitleOf, newestCompare, thumbOf, ppThumb } from './code'
 import ItemEditor from './ItemEditor.vue'
 import { buildSuggest } from './suggest'
+import WorkSummary from './WorkSummary.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import { onLive } from './live'
@@ -211,7 +212,6 @@ function imageOf(item: VaultItem) {
   return stamp ? `/api/thumb/${encodeURIComponent(item.codeKey!)}?t=${stamp}` : thumbOf(item)
 }
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
-const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
 function searchFor(name: string) { detail.value = null; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
 const codeInput = ref('')
 const detailOpen = computed({ get: () => !!detail.value, set: v => { if (!v) detail.value = null } })
@@ -363,21 +363,16 @@ onBeforeUnmount(() => { offVault(); offSync() })
     <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
       <template #body>
         <div v-if="detail" class="fc2-g">
-          <div class="side">
-            <img v-if="imageOf(detail)" :src="imageOf(detail)" alt="" referrerpolicy="no-referrer" />
+          <WorkSummary :item="detail" :image="imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
+            <template #side>
             <div class="flex flex-wrap gap-2">
               <UButton v-if="detail.url" icon="i-lucide-external-link" variant="soft" @click="open(detail)">새 탭에서 열기</UButton>
               <NyaaPlay v-if="detail.codeKey && download?.transfer?.done" :key="detail.codeKey" :code-key="detail.codeKey" />
               <UButton icon="i-lucide-pencil" variant="soft" color="neutral" @click="editorOpen = true">편집</UButton>
             </div>
             <dl class="mini"><dt>별점</dt><dd><StarRating :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></dd></dl>
-          </div>
-          <dl class="main">
-            <dt>품번</dt><dd>{{ detail.code || detail.codeKey || '품번 없음' }}</dd>
-            <dt>업로드 날짜</dt><dd>{{ detail.supjav?.date || detail.fc2?.date || '날짜 미상' }}</dd>
-            <dt>상태</dt><dd>{{ STATUS[detail.status] }}</dd>
-          </dl>
-          <dl class="sub"><template v-for="[k, v] in detailRows(detail).filter(([k]) => !['품번', '포스트 날짜', '상태'].includes(k))" :key="k"><dt>{{ k }}</dt><dd><template v-if="LINK_ROWS.includes(k)"><a v-for="(u, ui) in v.split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline" :title="u">{{ linkText(k, u, ui, v.split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(k)"><button v-for="n in v.split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ v }}</template></dd></template></dl>
+            </template>
+          </WorkSummary>
           <div v-if="detail.codeKey && !detail.deletedAt" class="flex flex-wrap gap-2">
             <DbCollectButtons :key="detail.codeKey" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
               :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
