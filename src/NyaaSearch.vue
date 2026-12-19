@@ -23,7 +23,8 @@ const trusted = ref(false)
 const filters = computed(() => ({ category: category.value, trusted: trusted.value }))
 const query = ref('')
 const page = ref(1)
-const next = ref(false)
+const pages = ref(1)
+const applied = ref(filters.value)
 const busy = ref(false)
 const download = ref<InstanceType<typeof NyaaDownload>>()
 const error = ref('')
@@ -106,7 +107,7 @@ const columns = [
 ] satisfies { accessorKey: keyof SearchHit; header: string }[]
 type Field = typeof columns[number]['accessorKey']
 const tableColumns = [{ id: 'select' }, ...columns]
-type Page = { items: SearchHit[]; next: boolean }
+type Page = { items: SearchHit[]; next: boolean; pages?: number }
 const sort = ref<Field>('date')
 const desc = ref(true)
 const tableTop = ref<HTMLElement>()
@@ -116,12 +117,12 @@ let titles: SearchHit[] | undefined
 const titlePageSize = 75
 const compare = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' })
 
-async function readTitles(term: string, signal: AbortSignal) {
+async function readTitles(term: string, signal: AbortSignal, options: typeof filters.value) {
   const all = new Map<string, SearchHit>()
   for (let p = 1; ; p++) {
     signal.throwIfAborted()
     reading.value = p
-    const sourcePage = { query: term, page: p, ...filters.value }
+    const sourcePage = { query: term, page: p, ...options }
     const data = await nyaa<Page>('browse', sourcePage, signal)
     const count = all.size
     for (const item of data.items) all.set(item.hash, { ...item, sourcePage })
@@ -133,6 +134,7 @@ async function readTitles(term: string, signal: AbortSignal) {
 }
 async function search(target = 1, term = input.value.trim(), field = sort.value, down = desc.value, reload = false) {
   if (batching.value) return
+  const options = reload ? filters.value : applied.value
   controller?.abort()
   const task = new AbortController()
   controller = task
@@ -143,13 +145,13 @@ async function search(target = 1, term = input.value.trim(), field = sort.value,
     let data: Page
     let sorted: SearchHit[] | undefined
     if (field === 'title') {
-      sorted = !reload && term === query.value && titles ? titles : await readTitles(term, task.signal)
+      sorted = !reload && term === query.value && titles ? titles : await readTitles(term, task.signal, options)
       const start = (target - 1) * titlePageSize
       const end = Math.min(start + titlePageSize, sorted.length)
       const items = down ? sorted.slice(sorted.length - end, sorted.length - start).reverse() : sorted.slice(start, end)
-      data = { items, next: end < sorted.length }
+      data = { items, next: end < sorted.length, pages: Math.ceil(sorted.length / titlePageSize) }
     } else {
-      data = await nyaa<Page>('browse', { query: term, page: target, sort: field, desc: down, ...filters.value }, task.signal)
+      data = await nyaa<Page>('browse', { query: term, page: target, sort: field, desc: down, ...options }, task.signal)
     }
     if (task.signal.aborted) return
     titles = sorted
@@ -159,7 +161,8 @@ async function search(target = 1, term = input.value.trim(), field = sort.value,
     query.value = term
     const moved = page.value !== target
     page.value = target
-    next.value = data.next
+    applied.value = options
+    pages.value = Math.max(target, data.pages ?? target + Number(data.next))
     if (moved) {
       await nextTick()
       tableTop.value?.scrollIntoView({ block: 'start' })
@@ -175,10 +178,12 @@ async function search(target = 1, term = input.value.trim(), field = sort.value,
 function toggle(field: Field) {
   void search(1, query.value, field, field === sort.value ? !desc.value : field !== 'title')
 }
-watch(filters, () => {
-  titles = results.value = undefined
-  void search()
-})
+function reset() {
+  category.value = '0_0'
+  trusted.value = false
+  input.value = ''
+  void search(1, '', 'date', true, true)
+}
 const toast = useToast()
 type DbJob = { running:boolean; stop:boolean; done:number; total:number; current?:string; ok:number; missing:number; failed:number }
 const job = ref<DbJob | null>(null)
@@ -226,7 +231,54 @@ function touchEnd(e: TouchEvent) {
   if (step) move(step)
 }
 let offMarks: (() => void)[] = []
+const storageKey = 'nyaa-search-v1'
+let visible = false
+let previousDetail: string | undefined
+let position = 0
+function rememberScroll() {
+  if (visible && !selected.value) position = window.scrollY
+}
+function save() {
+  if (!visible || !results.value) return
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify({
+      input: input.value, filters: filters.value, applied: applied.value, query: query.value,
+      page: page.value, pages: pages.value, sort: sort.value, desc: desc.value,
+      items: results.value, hash: selected.value?.hash, position,
+    }))
+  } catch { /* 브라우저 저장 제한 */ }
+}
+function restore() {
+  try {
+    const state = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
+    if (!Array.isArray(state?.items)) return
+    input.value = state.input
+    category.value = state.filters.category
+    trusted.value = state.filters.trusted
+    applied.value = state.applied
+    query.value = state.query
+    page.value = state.page
+    pages.value = state.pages
+    sort.value = state.sort
+    desc.value = state.desc
+    position = state.position
+    const sourcePage = { query: state.query, page: state.page, sort: state.sort, desc: state.desc, ...state.applied }
+    results.value = state.items.map((hit: SearchHit) => ({ ...hit, sourcePage: hit.sourcePage ?? sourcePage }))
+    return state.hash as string | undefined
+  } catch { return }
+}
+watch([results, selected, input, filters], save)
 onActivated(() => {
+  visible = true
+  const hash = !results.value ? restore() : previousDetail
+  window.addEventListener('scroll', rememberScroll)
+  window.addEventListener('pagehide', save)
+  const y = position
+  void nextTick(() => requestAnimationFrame(() => {
+    if (!visible) return
+    window.scrollTo(0, y)
+    if (hash) selected.value = results.value?.find(hit => hit.hash === hash)
+  }))
   if (!results.value && !busy.value) void search()
   else void refreshMarks()
   void readJob()
@@ -236,7 +288,16 @@ onActivated(() => {
     if (event.cleared || pageKeys.value.has(event.key)) void refreshMarks()
   })]
 })
-onDeactivated(() => { offMarks.forEach(stop => stop()); selected.value = undefined; controller?.abort() })
+onDeactivated(() => {
+  save()
+  visible = false
+  previousDetail = selected.value?.hash
+  selected.value = undefined
+  window.removeEventListener('scroll', rememberScroll)
+  window.removeEventListener('pagehide', save)
+  offMarks.forEach(stop => stop())
+  controller?.abort()
+})
 watch(selected, (hit, _, cleanup) => {
   if (hit) {
     if (!viewed.value.has(hit.hash)) {
@@ -269,7 +330,10 @@ watch(selected, (hit, _, cleanup) => {
         </template>
       </UInput>
       <UButton type="submit" :loading="busy" :disabled="batching">검색</UButton>
-      <UCheckbox v-model="trusted" :disabled="batching" label="신뢰할 수 있는 업로더만" class="col-span-full" />
+      <div class="col-span-full flex flex-wrap items-center justify-between gap-2">
+        <UCheckbox v-model="trusted" :disabled="batching" label="신뢰할 수 있는 업로더만" />
+        <UButton type="button" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" :disabled="batching" @click="reset">필터 초기화</UButton>
+      </div>
     </form>
     <p v-if="error" role="alert" class="text-error">{{ error }}</p>
     <div v-if="reading" class="flex items-center gap-3 text-sm" role="status">
@@ -323,10 +387,8 @@ watch(selected, (hit, _, cleanup) => {
         <template #seeds-cell="{ row }"><span class="text-success">{{ row.original.seeds }}</span></template>
         <template #peers-cell="{ row }"><span class="text-error">{{ row.original.peers }}</span></template>
       </UTable>
-      <nav aria-label="검색 결과 페이지" class="flex justify-center gap-3 items-center text-sm">
-          <UButton size="sm" variant="soft" :disabled="busy || batching || page === 1" @click="search(page - 1, query)">이전</UButton>
-          {{ page }} 페이지
-          <UButton size="sm" variant="soft" :disabled="busy || batching || !next" @click="search(page + 1, query)">다음</UButton>
+      <nav class="pager" aria-label="검색 결과 페이지">
+        <UPagination :page="page" :total="pages" :items-per-page="1" :sibling-count="1" :disabled="busy || batching" show-edges color="neutral" active-color="primary" :ui="{ first: 'max-sm:hidden', last: 'max-sm:hidden' }" @update:page="p => search(p, query)" />
       </nav>
     </template>
     <WorkDetailModal :open="!!selected" :title-class="selected && nameClass(selected)" :title="work?.fc2?.title || work?.meta?.title || (work && titleOf(work)) || selected?.code || '토렌트 상세'" @update:open="open => { if (!open) selected = undefined }">
