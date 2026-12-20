@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import WorkScreenshots from './WorkScreenshots.vue'
 import { detailRows, LINK_ROWS, linkText } from './code'
 import { copyText } from './fc2-groups'
 import type { VaultItem } from './vault-client'
@@ -60,6 +61,7 @@ const summary = computed(() => {
       </dd>
     </template>
   </dl>
+  <WorkScreenshots v-if="item?.codeKey && item.meta?.screenshots?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.meta.screenshots" />
 </template>
 
 <style scoped>

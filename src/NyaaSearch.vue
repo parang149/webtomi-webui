@@ -235,22 +235,31 @@ const storageKey = 'nyaa-search-v1'
 let visible = false
 let previousDetail: string | undefined
 let position = 0
+let saveTimer = 0
+let restoreFrame = 0
 function rememberScroll() {
-  if (visible && !selected.value) position = window.scrollY
+  if (!visible || selected.value || restoreFrame || document.hidden) return
+  position = window.scrollY
+  clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(save, 300)
+}
+function saveWhenHidden() {
+  if (document.hidden) save()
 }
 function save() {
+  clearTimeout(saveTimer)
   if (!visible || !results.value) return
-  try {
-    sessionStorage.setItem(storageKey, JSON.stringify({
-      input: input.value, filters: filters.value, applied: applied.value, query: query.value,
-      page: page.value, pages: pages.value, sort: sort.value, desc: desc.value,
-      items: results.value, hash: selected.value?.hash, position,
-    }))
-  } catch { /* 브라우저 저장 제한 */ }
+  const snapshot = JSON.stringify({
+    input: input.value, filters: filters.value, applied: applied.value, query: query.value,
+    page: page.value, pages: pages.value, sort: sort.value, desc: desc.value,
+    items: results.value, hash: selected.value?.hash ?? previousDetail, position,
+  })
+  try { sessionStorage.setItem(storageKey, snapshot) } catch { /* 저장 제한 */ }
+  try { localStorage.setItem(storageKey, snapshot) } catch { /* 현재 탭 기록 유지 */ }
 }
 function restore() {
   try {
-    const state = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
+    const state = JSON.parse(sessionStorage.getItem(storageKey) || localStorage.getItem(storageKey) || 'null')
     if (!Array.isArray(state?.items)) return
     input.value = state.input
     category.value = state.filters.category
@@ -261,7 +270,7 @@ function restore() {
     pages.value = state.pages
     sort.value = state.sort
     desc.value = state.desc
-    position = state.position
+    position = Number(state.position) || 0
     const sourcePage = { query: state.query, page: state.page, sort: state.sort, desc: state.desc, ...state.applied }
     results.value = state.items.map((hit: SearchHit) => ({ ...hit, sourcePage: hit.sourcePage ?? sourcePage }))
     return state.hash as string | undefined
@@ -270,15 +279,23 @@ function restore() {
 watch([results, selected, input, filters], save)
 onActivated(() => {
   visible = true
-  const hash = !results.value ? restore() : previousDetail
+  if (!results.value) previousDetail = restore()
   window.addEventListener('scroll', rememberScroll)
   window.addEventListener('pagehide', save)
-  const y = position
-  void nextTick(() => requestAnimationFrame(() => {
-    if (!visible) return
-    window.scrollTo(0, y)
-    if (hash) selected.value = results.value?.find(hit => hit.hash === hash)
-  }))
+  document.addEventListener('visibilitychange', saveWhenHidden)
+  restoreFrame = requestAnimationFrame(() => {
+    restoreFrame = 0
+    window.scrollTo({ top: position, behavior: 'instant' })
+    if (previousDetail) {
+      const hit = results.value?.find(item => item.hash === previousDetail)
+      if (hit) {
+        // 닫을 때 검색 탭 버튼 대신 원래 목록 행으로 포커스를 돌린다.
+        document.querySelector<HTMLElement>(`[data-nyaa-hit="${CSS.escape(hit.hash)}"]`)?.focus({ preventScroll: true })
+        selected.value = hit
+      }
+    }
+    previousDetail = undefined
+  })
   if (!results.value && !busy.value) void search()
   else void refreshMarks()
   void readJob()
@@ -291,10 +308,12 @@ onActivated(() => {
 onDeactivated(() => {
   save()
   visible = false
-  previousDetail = selected.value?.hash
+  cancelAnimationFrame(restoreFrame)
+  previousDetail = selected.value?.hash ?? previousDetail
   selected.value = undefined
   window.removeEventListener('scroll', rememberScroll)
   window.removeEventListener('pagehide', save)
+  document.removeEventListener('visibilitychange', saveWhenHidden)
   offMarks.forEach(stop => stop())
   controller?.abort()
 })
@@ -379,7 +398,7 @@ watch(selected, (hit, _, cleanup) => {
         </template>
         <template #title-cell="{ row }">
           <button type="button" class="block min-w-72 w-full text-left whitespace-normal break-all hover:underline cursor-pointer"
-            @click="pick(row.original)">
+            :data-nyaa-hit="row.original.hash" @click="pick(row.original)">
             <UBadge v-if="status(row.original)" size="sm" class="mr-2 text-white" :class="status(row.original)?.badge">{{ status(row.original)?.label }}</UBadge>
             <span :class="nameClass(row.original)">{{ row.original.title }}</span>
           </button>

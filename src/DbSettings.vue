@@ -10,6 +10,19 @@ import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
 import { titleCode } from './fc2-groups'
 import { onLive, coalesce } from './live'
 // 그림 없는 작품을 영상 장면으로 썸네일 자동 생성(서버 저장, 기본 끔)
+const shotMode = ref<boolean>()
+const shotError = ref(false)
+async function screenshots(enabled?: boolean) {
+  try {
+    const r = await fetch('/api/meta/screenshots', enabled === undefined ? { cache:'no-store' } : {
+      method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ enabled }),
+    })
+    if (!r.ok) throw new Error()
+    shotMode.value = await r.json()
+    shotError.value = false
+  } catch { shotError.value = true }
+}
+onMounted(() => screenshots())
 const frameThumb = ref(false)
 onMounted(async () => { try { const r = await fetch('/api/fc2/frame-thumb'); if (r.ok) frameThumb.value = !!(await r.json()).on } catch { /* 그대로 */ } })
 async function setFrameThumb(on: boolean) {
@@ -43,6 +56,9 @@ watch(sub, v => history.replaceState(history.state, '', `#settings/db/${v}`), { 
     <Fc2DbSettings v-else-if="sub === 'fc2db' && fc2DbMode" />
     <div v-else class="grid gap-5">
       <USwitch :model-value="fc2DbMode" label="FC2 DB모드" description="켜면 'FC2 DB모드' 탭이 생깁니다. 라이브러리에 안 보이는 폴더를 스캔해 DB를 미리 만들고 확인합니다." @update:model-value="v => setFc2DbMode(!!v)" />
+      <USwitch :model-value="shotMode ?? false" :disabled="shotMode === undefined" label="FANZA 스크린샷 서버에 영구 저장"
+        description="끄면 펼칠 때 불러와 브라우저에 하루 동안 캐싱합니다. 켜면 DB 수집 시 서버에 저장합니다. 이미 저장한 파일은 유지됩니다." @update:model-value="screenshots" />
+      <p v-if="shotError" role="alert" class="text-error">스크린샷 설정을 확인하지 못했습니다.</p>
       <USwitch :model-value="frameThumb" label="그림 없는 작품 썸네일 자동 생성" description="DB 정보에 그림이 없는 작품은 영상 20% 장면으로 썸네일을 만들어 저장합니다(한 번에 하나씩). 서버에 저장." @update:model-value="v => setFrameThumb(!!v)" />
       <div class="flex flex-wrap items-center gap-2 text-sm">
         <UButton v-if="!tq?.running" size="sm" color="neutral" variant="soft" icon="i-lucide-image-down" label="썸네일 미리 받기" @click="tqStart()" />

@@ -103,7 +103,7 @@ export const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.ex
 // FC2DB 정보(확장이 fc2db.net에서 수집, firefox-extension/docs/fc2db-plan.md)
 export type Fc2Info = { title?: string | null; missing?: boolean; hold?: boolean; source?: string; filledFrom?: string; date?: string | null; duration?: string | null; mosaic?: string | null; seller?: { name: string } | null; actors?: { name: string }[]; makerCodes?: { code: string; site?: string | null }[]; tags?: string[]; thumb?: string | null; filled?: boolean; edited?: string[]; javtenUrl?: string; actorsHidden?: boolean; sellerAlt?: { name: string }[]; from?: Partial<Record<'actors' | 'tags' | 'seller', Record<string, string[]>>> }
 // MetaTube 작품 정보(서버가 FC2 외 품번에 채움, docs/av-meta-plan.md)
-export type MetaInfo = { missing?: boolean; error?: string; provider?: string | null; title?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; thumb?: string | null; cover?: string | null }
+export type MetaInfo = { screenshots?: string[]; missing?: boolean; error?: string; provider?: string | null; title?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; thumb?: string | null; cover?: string | null }
 const SRC: Record<string, string> = { fc2: 'FC2', javten: 'javten', paipancon: 'paipancon' }
 // 바깥 그림은 서버가 대신 받아 보여 줌(저장 안 함)
 export const ppThumb = (u?: string | null) => /^https?:\/\//.test(u || '') ? `/api/img?u=${encodeURIComponent(u!)}` : u || ''
