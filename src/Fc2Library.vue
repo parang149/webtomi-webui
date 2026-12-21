@@ -26,16 +26,16 @@ const info = ref<Record<string, Info>>({})
 // 편집 자동완성: 편집 창을 열 때만 계산
 const editItems = computed(() => Object.values(info.value).map(x => (x as any).item).filter(Boolean))
 const watch_ = ref<Record<string, { count: number; last: number }>>({})
-// DB 모드(설정 › FC2 DB모드 탭): DB 제작 폴더 파일만, 영상 폴더에도 있는 품번은 '라이브러리에 있음'
+// FC2DB는 파일 유무와 관계없이 보관함 품번별로 표시
 const props = defineProps<{ dbOnly?: boolean }>()
-const dq = props.dbOnly ? '?db=1' : ''
-const inLib = ref(new Set<string>())
+const dq = props.dbOnly ? '?catalog=true' : ''
 const loading = ref(false)
 const error = ref('')
 // 필터 기억(라이브러리 FC2·DB 보기 따로): 새로고침·브라우저 다시 켜도 그대로
 const FP = props.dbOnly ? 'fc2db-' : 'fc2-'
 const q = ref(localStorage.getItem(FP + 'q') || '')
-const root = ref(localStorage.getItem(FP + 'root') || 'all')
+const rootKey = FP + (props.dbOnly ? 'ownership' : 'root')
+const root = ref(localStorage.getItem(rootKey) || 'all')
 const kind = ref<string>(['fc2hub', 'pp', 'pphide', 'fav'].includes(localStorage.getItem(FP + 'kind') || '') ? 'all' : localStorage.getItem(FP + 'kind') || 'all')
 // 페이지 방식(docs/fc2-paging-plan.md): 보던 페이지 기억, 필터·정렬이 바뀌면 1페이지
 const PKEY = props.dbOnly ? 'fc2db-page' : 'fc2-page'
@@ -69,7 +69,8 @@ watch(gridSmall, v => localStorage.setItem('fc2-grid-size', v ? 'small' : 'large
 const toast = useToast()
 const copy = (text: string, what: string) => copyText(text, what, toast)
 function menu(g: Group) {
-  const items: any[] = [{ label: '재생', icon: 'i-lucide-play', onSelect: () => play(g, g.files[0]) }, { label: '상세 보기', icon: 'i-lucide-info', onSelect: () => { detail.value = g } }]
+  const items: any[] = [{ label: '상세 보기', icon: 'i-lucide-info', onSelect: () => { detail.value = g } }]
+  if (g.files.length) items.unshift({ label: '재생', icon: 'i-lucide-play', onSelect: () => play(g, g.files[0]) })
   const m = g.info?.meta
   if (g.code && g.site === 'fc2') items.push({ label: '작품 정보 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => refetch(g) })
   if (g.code && g.site === 'fc2') items.push({ label: 'supjav에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g) }, { label: 'FC2HUB에서 받기', icon: 'i-lucide-search', onSelect: () => supjav(g, 'javten') })
@@ -135,7 +136,7 @@ async function load(quiet = false) {
     const d = await r.json()
     void loadActors(true)
     libRev = typeof d.rev === 'number' ? d.rev : null; hasThumb.value = new Set(d.thumbs || [])
-    markChanged(d.info); files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []; inLib.value = new Set(d.inLibrary || [])
+    markChanged(d.info); files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []
   } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { if (!quiet) loading.value = false }
 }
@@ -301,7 +302,12 @@ onMounted(scanPoll)
 onMounted(metaPoll)
 onUnmounted(() => { window.clearTimeout(metaTimer); window.clearTimeout(scanTimer) })
 
-const groups = computed<Group[]>(() => buildGroups(files.value, info.value))
+const groups = computed<Group[]>(() => buildGroups(files.value, info.value, props.dbOnly))
+const ownership = computed(() => {
+  const n = groups.value.length
+  const owned = groups.value.filter(g => g.owned).length
+  return [{ value: 'all', label: '전체 ' + n }, { value: 'owned', label: '보유 ' + owned }, { value: 'missing', label: '미보유 ' + (n - owned) }]
+})
 const roots = computed(() => [{ value: 'all', label: '전체 폴더' }, ...[...new Set(files.value.map(f => f.root))].map(r => ({ value: r, label: r }))])
 const KIND_TEST: Record<string, (f: File) => boolean> = { h264: f => f.vcodec === 'h264', hevc: f => f.vcodec === 'hevc', av1: f => f.vcodec === 'av1', mp4: f => f.ext === 'mp4', mkv: f => f.ext === 'mkv', other: f => !/\.(mp4|mkv|m4v)$/i.test(f.path), iphone: iphoneBad, noprobe: f => !f.vcodec }
 const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['av1', 'AV1'], ['mp4', 'MP4'], ['mkv', 'MKV'], ['other', 'AVI·WMV 등'], ['iphone', 'iPhone 재생 주의'], ['noprobe', '코덱 정보 없음']]
@@ -331,7 +337,7 @@ const kinds = computed(() => [
 const SITE_LABEL: Record<string, string> = { fc2: 'FC2', '10musume': '10musume', '1pondo': '1pondo', pacopacomama: 'pacopacomama', caribbeancom: 'Caribbeancom', caribbeancompr: 'CaribbeancomPR', heyzo: 'HEYZO', heydouga: 'Heydouga', h4610: 'H4610', h0930: 'H0930', c0930: 'C0930', tokyohot: 'Tokyo-Hot', jav: '일반' }
 const codeLabel = (g: Group) => g.site === 'fc2' ? `FC2-PPV-${g.code}` : g.code || ''
 const site = ref(localStorage.getItem(FP + 'site') || 'all')
-watch([q, root, kind, site], ([a, b, c, d]) => { localStorage.setItem(FP + 'q', a); localStorage.setItem(FP + 'root', b); localStorage.setItem(FP + 'kind', c); localStorage.setItem(FP + 'site', d) })
+watch([q, root, kind, site], ([a, b, c, d]) => { localStorage.setItem(FP + 'q', a); localStorage.setItem(rootKey, b); localStorage.setItem(FP + 'kind', c); localStorage.setItem(FP + 'site', d) })
 const sites = computed(() => [{ value: 'all', label: '전체 사이트' }, ...[...new Set(groups.value.map(g => g.site).filter(Boolean) as string[])].map(s => ({ value: s, label: `${SITE_LABEL[s] || s} ${groups.value.filter(g => g.site === s).length}` }))])
 const cardTags = (g: Group) => fcOf(g).tags
 const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2', g.info?.item?.tags)
@@ -354,7 +360,7 @@ const visible = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g
 const facetList = computed(() => base.value.map(fcOf))
 const base = computed(() => {
   const s = q.value.trim().toLowerCase()
-  return groups.value.filter(g => (root.value === 'all' || g.files.some(f => f.root === root.value)) && (site.value === 'all' || g.site === site.value)
+  return groups.value.filter(g => (root.value === 'all' || (props.dbOnly ? g.owned === (root.value === 'owned') : g.files.some(f => f.root === root.value))) && (site.value === 'all' || g.site === site.value)
     && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : kind.value === 'pphide' ? ppHidden(g) : kind.value === 'nothumb' ? noThumb(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
     && (!s || g.text.includes(s)))
 })
@@ -391,7 +397,8 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
   <section class="fc2-library" aria-label="FC2 영상">
     <div class="fc2-bar">
       <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
-      <UButton variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : (dbOnly ? 'DB 스캔' : 'FC2 스캔') }}</UButton>
+      <USelect v-if="dbOnly" v-model="root" :items="ownership" aria-label="라이브러리 보유 여부" class="w-36" />
+      <UButton v-else variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : (dbOnly ? 'DB 스캔' : 'FC2 스캔') }}</UButton>
       <UButton variant="soft" :color="metaJob?.running ? 'error' : 'neutral'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
       <UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" :loading="loading" @click="load()">새로고침</UButton>
       <span v-if="layout === 'grid'" class="grid-size" role="group" aria-label="카드 크기"><UButton size="xs" :variant="gridSmall ? 'outline' : 'solid'" color="neutral" @click="gridSmall = false">크게</UButton><UButton size="xs" :variant="gridSmall ? 'solid' : 'outline'" color="neutral" @click="gridSmall = true">작게</UButton></span>
@@ -401,7 +408,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
     <FilterFold storage-key="fc2-filter-open" :active="activeFilters">
       <UButton v-if="activeFilters || q" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" class="justify-self-start" @click="resetFilters">필터 모두 해제</UButton>
       <div class="filter-grid">
-        <USelect v-model="root" :items="roots" aria-label="폴더" />
+        <USelect v-if="!dbOnly" v-model="root" :items="roots" aria-label="폴더" />
         <USelect v-model="site" :items="sites" :disabled="sites.length <= 2" aria-label="사이트" />
         <SortSelect v-model="sort" v-model:direction="sortDir" :options="SORTS" label="정렬" />
         <USelect v-model="minRating" :items="minRatingItems" aria-label="최저 별점">
@@ -429,10 +436,11 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
       <USelect v-model="cmdTarget" :items="targetItems" class="w-48 ml-auto" aria-label="수집 PC" @update:open="(o: boolean) => o && loadClients()" />
     </div>
     <p v-if="frames && (frames.running || frames.waiting || frames.queued)" class="auth-help frame-busy" role="status"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 썸네일 만드는 중<template v-if="frames.running"> · {{ frames.running.file }} · {{ frames.running.pct }}% · {{ frames.running.sec }}초</template> · 남은 작품 {{ frames.queued }}개</p>
-    <p ref="listTop" class="auth-help flex flex-wrap items-center gap-2"><span>{{ visible.length.toLocaleString() }}개<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, visible.length).toLocaleString() }})</template> · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
+    <p ref="listTop" class="auth-help flex flex-wrap items-center gap-2"><span>{{ visible.length.toLocaleString() }}개<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, visible.length).toLocaleString() }})</template><template v-if="!dbOnly"> · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</template></span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
     <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
-    <p v-else-if="!loading && !files.length" class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
+    <p v-else-if="!loading && dbOnly && !visible.length" class="empty">{{ groups.length ? '조건에 맞는 작품이 없습니다.' : '저장된 작품 정보가 없습니다.' }}</p>
+    <p v-else-if="!loading && !dbOnly && !files.length"  class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
     <ul :class="layout === 'grid' ? ['fc2-grid', { small: gridSmall }] : 'fc2-list'">
       <li v-for="g in pageItems" :key="g.key" class="fc2-item">
         <div class="fc2-row">
@@ -443,12 +451,12 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
               <span v-if="ratingOf(g) != null || favOf(g)" class="thumb-rating"><span><template v-if="ratingOf(g) != null">★{{ ratingOf(g) }}</template><b v-if="favOf(g)" class="fav-mark" title="즐겨찾기">♥</b></span></span>
             </span>
             <span class="fc2-text">
-              <span class="title-row"><UIcon v-if="selecting && pickable(g)" :name="picked.has(g.key) ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="pick-mark" /><b><UIcon v-if="watch_[g.key]" name="i-lucide-check-check" class="seen" :title="`${watch_[g.key].count}회 봄`" />{{ shown(g) }}</b><UBadge v-if="dbOnly && inLib.has(g.key)" size="sm" variant="soft" color="success" class="flex-none">라이브러리에 있음</UBadge><span v-if="ratingOf(g) != null" class="rating">★{{ ratingOf(g) }}</span></span>
+              <span class="title-row"><UIcon v-if="selecting && pickable(g)" :name="picked.has(g.key) ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="pick-mark" /><b><UIcon v-if="watch_[g.key]" name="i-lucide-check-check" class="seen" :title="`${watch_[g.key].count}회 봄`" />{{ shown(g) }}</b><UBadge v-if="dbOnly" size="sm" variant="soft" :color="g.owned ? 'success' : 'neutral'" class="flex-none">{{ g.owned ? '보유' : '미보유' }}</UBadge><span v-if="ratingOf(g) != null" class="rating">★{{ ratingOf(g) }}</span></span>
               <small>
                 <span v-if="g.code" class="code-badge" title="눌러서 품번 복사" @click.stop="copy(codeLabel(g), '품번')">{{ codeLabel(g) }}</span><UBadge v-else color="warning" variant="subtle" size="sm">품번 없음</UBadge>
-                · {{ g.files[0].root }}<template v-if="g.files.length > 1"> · 파일 {{ g.files.length }}개</template> · {{ size(g.size) }} · {{ day(g.mtime) }}<template v-if="watch_[g.key]"> · {{ watch_[g.key].count }}회 봄</template>
+                <template v-if="g.files.length">· {{ g.files[0].root }}<template v-if="g.files.length > 1"> · 파일 {{ g.files.length }}개</template> · {{ size(g.size) }} · {{ day(g.mtime) }}</template><template v-if="watch_[g.key]"> · {{ watch_[g.key].count }}회 봄</template>
               </small>
-              <small v-if="g.files[0].vcodec">{{ fmt(g.files[0]) }}<UBadge v-if="g.files.some(iphoneBad)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 주의</UBadge>
+              <small v-if="g.files[0]?.vcodec">{{ fmt(g.files[0]) }}<UBadge v-if="g.files.some(iphoneBad)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 주의</UBadge>
               </small>
               <small v-if="g.info?.fc2?.seller || actorsOf(g).length" class="people">
                 <span v-if="g.info?.fc2?.seller" class="seller">판매자 {{ g.info.fc2.seller.name }}</span>

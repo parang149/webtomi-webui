@@ -293,7 +293,7 @@ function stepDetail(delta: number) {
     
         </div></template>
       <template v-if="!readerDetail && result && detailIndex >= 0" #footer>
-        <DetailNav :index="detailIndex" :total="result.items.length" @step="stepDetail" />
+        <DetailNav gestures :index="detailIndex" :total="result.items.length" @step="stepDetail" />
       </template>
     </UModal>
     <p class="help">다운로드는 서버에 저장됩니다. 진행 상황은 다운로드 탭에서 확인하세요.</p>

@@ -214,11 +214,12 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
         <div v-if="g" ref="dBody" class="fc2-g">
           <div class="side">
           <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="(e: Event) => { (e.target as HTMLImageElement).style.visibility = ''; onThumb() }" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" />
-          <div class="play-row">
+          <div v-if="g.files.length" class="play-row">
             <UButton v-if="g.files.length === 1" class="detail-action" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>
             <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(g)" :key="p.file.id" class="detail-action" icon="i-lucide-play" :title="name(p.file.path)" @click="play(g, p.file)">{{ p.label }}</UButton></template>
           </div>
             <dl class="mini">
+              <template v-if="g.owned != null"><dt>라이브러리</dt><dd><UBadge variant="soft" :color="g.owned ? 'success' : 'neutral'">{{ g.owned ? '보유' : '미보유' }}</UBadge></dd></template>
               <template v-if="g.info?.item"><dt>별점</dt><dd><StarRating :model-value="ratingOf(g)" label="별점" @update:model-value="v => rate(g, v)" /></dd></template>
               <template v-if="views[g.key]"><dt>본 횟수</dt><dd>{{ views[g.key].count }}회 · 마지막 {{ new Date(views[g.key].last).toLocaleString() }}</dd></template>
               <template v-else><dt>본 횟수</dt><dd>안 봄</dd></template>
@@ -256,13 +257,13 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
             <template v-else-if="g.code && g.site === 'fc2' && !g.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
             <template v-if="g.code && g.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(g.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(g.code)" target="_blank" rel="noreferrer noopener">FC2</a> · <a :href="ppPage(g.code)" target="_blank" rel="noreferrer noopener">paipancon</a> · <a :href="g.info?.fc2?.javtenUrl || `https://javten.com/search?kw=${g.code}`" target="_blank" rel="noreferrer noopener" :title="g.info?.fc2?.javtenUrl ? 'FC2HUB 작품 페이지' : 'FC2HUB 품번 검색'">FC2HUB</a> · <a :href="supjavUrls(g)[0] || `https://supjav.com/ja/?s=${g.code}`" target="_blank" rel="noreferrer noopener" :title="supjavUrls(g)[0] ? 'supjav 글' : 'supjav 품번 검색'">supjav</a></dd></template>
             <template v-if="g.info?.fc2"><dt>출처 색</dt><dd class="flex flex-wrap items-center gap-1 text-xs"><UBadge v-for="(c, k) in SRC_COLOR" :key="k" size="sm" variant="soft" :color="(c.color as any)">{{ c.label }}</UBadge><UBadge size="sm" variant="outline" color="neutral">직접 넣음</UBadge><span class="text-muted">· 점 = 그 이름을 준 출처(여럿일 때)</span></dd></template>
-            <dt>파일</dt><dd><div v-for="f in g.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }}<small v-if="f.manual" class="text-muted"> (품번 직접 지정)</small> · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
+            <template v-if="g.files.length"><dt>파일</dt><dd><div v-for="f in g.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }}<small v-if="f.manual" class="text-muted"> (품번 직접 지정)</small> · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd></template>
           </dl>
           <WorkScreenshots v-if="(g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots)?.length" :key="g.key" :code-key="g.key" :shots="g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots ?? []" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="g.info?.item" size="sm" variant="soft" icon="i-lucide-pencil" @click="editorOpen = true">편집</UButton>
             <template v-else><UButton size="sm" variant="soft" icon="i-lucide-pencil" @click="askCode">품번 넣기</UButton><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-file-plus" :loading="regBusy" @click="register">품번 없이 작품으로 등록</UButton></template>
-            <DbCollectButtons v-if="g.code" v-model:busy="dBusy" :code="g.code" :code-key="g.key" :fc2="g.site === 'fc2'" @changed="emit('changed')" />
+            <DbCollectButtons v-if="g.code" :key="g.key" :info="g.info" v-model:busy="dBusy" :code="g.code" :code-key="g.key" :fc2="g.site === 'fc2'" @changed="emit('changed')" />
             <UDropdownMenu v-if="trashable && g.files.length" :items="[{ label: '작품 전체 휴지통으로', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => trashFiles(g!, g!.files) }]" :content="{ align: 'end' }"><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-ellipsis-vertical" aria-label="더 보기" /></UDropdownMenu>
           </div>
         </div>

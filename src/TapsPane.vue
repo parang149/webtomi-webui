@@ -134,8 +134,11 @@ async function refresh() {
   busy.value = true
   loading = (async () => {
     try {
-      items.value = await loadTaps(props.detailKey)
-      if (props.detailKey && !detail.value) {
+      const key = props.detailKey
+      const rows = await loadTaps(key)
+      if (key !== props.detailKey) return
+      items.value = rows
+      if (key && detail.value?.codeKey !== key) {
         const item = items.value.find(i => i.codeKey === props.detailKey && !i.deletedAt)
         if (!item) return emit('close', 'TAPS에서 해당 품번을 찾을 수 없습니다.')
         showDetail(item)
@@ -275,6 +278,7 @@ const sub = (i: VaultItem) => [STATUS[i.status], i.rating != null ? `★${i.rati
 const offVault = onLive('vault', () => void refresh())
 const offSync = onLive('sync', () => void refresh())
 onMounted(() => void refresh())
+watch(() => props.detailKey, () => void refresh())
 onBeforeUnmount(() => { offVault(); offSync() })
 </script>
 
@@ -385,7 +389,7 @@ onBeforeUnmount(() => { offVault(); offSync() })
             </template>
           </WorkSummary>
           <div v-if="detail.codeKey && !detail.deletedAt" class="flex flex-wrap gap-2">
-            <DbCollectButtons :key="detail.codeKey" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
+            <DbCollectButtons :key="detail.codeKey" :info="detail" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
               :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
           </div>
           <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
@@ -393,7 +397,7 @@ onBeforeUnmount(() => { offVault(); offSync() })
         </div>
       </template>
       <template v-if="detailIndex >= 0" #footer>
-        <DetailNav :index="detailIndex" :total="detailKeys?.length ?? shown.length" @step="stepDetail" />
+        <DetailNav gestures :busy="!!detailKey && detail?.codeKey !== detailKey" :index="detailIndex" :total="detailKeys?.length ?? shown.length" @step="stepDetail" />
       </template>
     </WorkDetailModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />

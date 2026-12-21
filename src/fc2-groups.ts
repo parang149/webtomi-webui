@@ -6,38 +6,44 @@ import type { Favorite } from './FacetBar.vue'
 
 export type File = { id: number; manual?: boolean; root: string; path: string; code: string | null; key?: string | null; site?: string | null; size: number; mtime: number; ext?: string | null; vcodec?: string | null; vtag?: string | null; acodec?: string | null; width?: number | null; height?: number | null; duration?: number | null; fps?: number | null }
 export type Meta = { screenshots?: string[]; missing?: boolean; error?: string; provider?: string | null; title?: string | null; homepage?: string | null; actors?: string[]; maker?: string | null; label?: string | null; series?: string | null; genres?: string[]; date?: string | null; duration?: string | null; cover?: string | null; thumb?: string | null; mosaic?: string | null; makerCodes?: { code: string; site?: string | null }[]; edited?: string[]; filled?: boolean }
-export type Info = { meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
-export type Group = { key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; fromFile?: boolean; urlTitle?: boolean; thumb: string; text: string }
+export type Info = { site?: string; meta?: Meta | null; fc2: Fc2Info | null; thumb: string | null; title: string | null; item?: any }
+export type Group = { owned?: boolean; key: string; code: string | null; site: string | null; files: File[]; info?: Info; size: number; mtime: number; title: string; fromFile?: boolean; urlTitle?: boolean; thumb: string; text: string }
 export type Watch = Record<string, { count: number; last: number }>
 export type LibData = { files: File[]; info: Record<string, Info>; watch: Watch; favorites: Favorite[]; inLibrary: string[]; groups: Group[] }
 
 export const fname = (p: string) => p.split('/').pop() || p
 
-export function buildGroups(files: File[], info: Record<string, Info>): Group[] {
+export function buildGroups(files: File[], info: Record<string, Info>, catalog = false): Group[] {
   const map = new Map<string, Group>()
+  function add(key: string, code: string | null, site: string | null, i?: Info, path?: string) {
+    const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
+    const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
+    const nc = !!i?.item?.noCode
+    const g: Group = { key, code: nc ? null : code, site: nc ? null : site, files: [], info: i, size: 0, mtime: 0, title: titleOf(i?.item) || (path ? fname(path) : code || key), fromFile: !!path && !titleOf(i?.item), urlTitle: !(i?.item?.title || '').trim() && !!urlTitleOf(i?.item), thumb: workThumb(key), text: '' }
+    g.text = [g.title, key, code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), ...(i?.item?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
+    map.set(key, g)
+    return g
+  }
+  if (catalog) {
+    for (const [key, i] of Object.entries(info)) add(key, i.item?.code || key, i.site ?? null, i).owned = false
+  }
   for (const f of files) {
     const key = f.key ?? f.code ?? `${f.root}/${f.path}`
     let g = map.get(key)
-    if (!g) {
-      const i = f.code ? info[f.key ?? f.code] : undefined
-      const fc2 = i?.fc2 && !i.fc2.hold ? i.fc2 : null
-      const meta = i?.meta && !i.meta.missing && !i.meta.error ? i.meta : null
-      const nc = !!i?.item?.noCode
-      g = { key, code: nc ? null : f.code, site: nc ? null : f.site ?? (f.code ? 'fc2' : null), files: [], info: i, size: 0, mtime: 0, title: titleOf(i?.item) || fname(f.path), fromFile: !titleOf(i?.item), urlTitle: !(i?.item?.title || '').trim() && !!urlTitleOf(i?.item), thumb: workThumb(key), text: '' }
-      g.text = [g.title, f.code, fc2?.seller?.name, ...(fc2?.sellerAlt || []).map(a => a.name), ...(fc2?.actors || []).map(a => a.name), ...(fc2?.tags || []), ...(i?.item?.tags || []), meta?.label, ...(meta?.actors || []), ...(meta?.genres || [])].filter(Boolean).join('\n').toLowerCase()
-      map.set(key, g)
-    }
+    if (catalog && !g) continue
+    if (!g) g = add(key, f.code, f.site ?? (f.code ? 'fc2' : null), f.code ? info[key] : undefined, f.path)
+    if (catalog) g.owned = true
     g.files.push(f); g.size += f.size; g.mtime = Math.max(g.mtime, f.mtime)
     g.text += '\n' + f.path.toLowerCase()
   }
   return [...map.values()].sort((a, b) => b.mtime - a.mtime)
 }
 
-/** /api/fc2/library(?db=1) 한 번 받아 작품 묶음까지 */
+/** /api/fc2/library(?catalog=true) 한 번 받아 작품 묶음까지 */
 export async function fetchLib(db: boolean): Promise<LibData | null> {
-  const d = await fetch('/api/fc2/library' + (db ? '?db=1' : '')).then(r => r.ok ? r.json() : null).catch(() => null)
+  const d = await fetch('/api/fc2/library' + (db ? '?catalog=true' : '')).then(r => r.ok ? r.json() : null).catch(() => null)
   if (!d) return null
-  return { files: d.files || [], info: d.info || {}, watch: d.watch || {}, favorites: d.favorites || [], inLibrary: d.inLibrary || [], groups: buildGroups(d.files || [], d.info || {}) }
+  return { files: d.files || [], info: d.info || {}, watch: d.watch || {}, favorites: d.favorites || [], inLibrary: d.inLibrary || [], groups: buildGroups(d.files || [], d.info || {}, db) }
 }
 
 // 제목 앞 품번(필터·정렬 칸 스위치, 기본 끔): 끄면 제목 맨 앞의 그 작품 품번만 떼서 보여 줌(괄호째, 중간·뒤 품번은 그대로). 저장된 제목은 그대로
@@ -86,6 +92,9 @@ export async function refetchOne(g: Pick<Group, 'key' | 'code'>, toast: { add: (
   toast.add({ title: `${g.code} 작품 정보를 다시 가져오는 중…`, duration: 1500 })
   const r = await fetch(`/api/meta/refetch/${encodeURIComponent(g.key)}`, { method: 'POST' }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}
+  const missKey = 'db-miss:' + g.key
+  if (d.missing || !r?.ok) localStorage.setItem(missKey, String(Date.now()))
+  else localStorage.removeItem(missKey)
   if (!r?.ok) { toast.add({ title: d.error === 'MetaTube를 먼저 켜세요.' ? '설정 › FC2 폴더 › 작품 정보(MetaTube)에서 설치하고 켜 주세요.' : d.error || '다시 가져오지 못했습니다', color: 'error' }); return false }
   toast.add({ title: d.missing ? `${g.code} 정보를 찾지 못했습니다${d.kept ? ' (기존 정보 그대로)' : ''}` : `${g.code} 작품 정보 갱신`, color: d.missing ? 'warning' : 'success', duration: 2000 })
   return true

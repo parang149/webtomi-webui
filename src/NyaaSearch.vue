@@ -78,10 +78,6 @@ const thumb = computed(() => {
   if (!item?.codeKey) return ''
   return thumbStamp.value ? workThumb(item.codeKey) + '?t=' + thumbStamp.value : thumbOf(item)
 })
-const hasInfo = computed(() => {
-  const i = work.value
-  return !!(i && (thumbOf(i) || (i.fc2 && !i.fc2.missing && !i.fc2.hold) || (i.meta && !i.meta.error && !i.meta.missing)))
-})
 async function readWork() {
   const hit = selected.value
   if (!hit?.code) return
@@ -442,7 +438,7 @@ watch(selected, (hit, _, cleanup) => {
           </dl>
           <div v-if="selected.code" class="flex flex-wrap items-center gap-2">
             <DbCollectButtons v-if="work" :key="selected.key" :code-key="selected.key" :code="selected.code"
-              :fc2="/^\d+$/.test(selected.key)" :auto="!hasInfo && !work.recentMissing" @changed="refreshWork" />
+              :fc2="/^\d+$/.test(selected.key)" :info="work" @changed="refreshWork" />
             <template v-else-if="dbError">{{ dbError }}<UButton size="sm" variant="soft" @click="readWork">다시 조회</UButton></template>
             <span v-else>DB 조회 중…</span>
           </div>

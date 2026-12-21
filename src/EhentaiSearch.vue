@@ -351,7 +351,7 @@ function stepDetail(delta: number) {
     
         </div></template>
       <template v-if="!readerDetail && result && detailIndex >= 0" #footer>
-        <DetailNav :index="detailIndex" :total="result.items.length" @step="stepDetail" />
+        <DetailNav gestures :index="detailIndex" :total="result.items.length" @step="stepDetail" />
       </template>
     </UModal>
   </section>

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// 설정 › DB 하위 탭(docs/db-order-plan.md): 배우 / FC2 DB모드 / DB설정, 주소 #settings/db/{actors|fc2db|setting}
+// 설정 › DB 하위 탭(docs/db-order-plan.md): 배우 / FC2DB / DB설정, 주소 #settings/db/{actors|fc2db|setting}
 import { computed, onMounted, ref, watch } from 'vue'
 import EqualTabs from './EqualTabs.vue'
 import ActorsPane from './ActorsPane.vue'
-import Fc2DbSettings from './Fc2DbSettings.vue'
+import Fc2Library from './Fc2Library.vue'
 import DbOrder from './DbOrder.vue'
 import DbClean from './DbClean.vue'
 import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
@@ -40,8 +40,8 @@ async function tqStart(stop = false) {
 onMounted(tqLoad)
 onLive('thumbjob', coalesce(tqLoad))
 onLive('sync', coalesce(tqLoad))
-const ALL = [{ label: '배우', value: 'actors' }, { label: 'FC2 DB모드', value: 'fc2db' }, { label: 'DB설정', value: 'setting' }]
-// FC2 DB모드 탭은 DB설정의 스위치를 켰을 때만
+const ALL = [{ label: '배우', value: 'actors' }, { label: 'FC2DB', value: 'fc2db' }, { label: 'DB설정', value: 'setting' }]
+// FC2DB 탭은 DB설정의 스위치를 켰을 때만
 const SUBS = computed(() => ALL.filter(s => s.value !== 'fc2db' || fc2DbMode.value))
 const first = location.hash.split('/')[2] || ''
 const sub = ref<string>(ALL.some(s => s.value === first) ? first : 'actors')
@@ -53,9 +53,9 @@ watch(sub, v => history.replaceState(history.state, '', `#settings/db/${v}`), { 
   <div class="grid gap-4">
     <EqualTabs v-model="sub" :items="SUBS" label="DB 설정 항목" />
     <ActorsPane v-if="sub === 'actors'" />
-    <Fc2DbSettings v-else-if="sub === 'fc2db' && fc2DbMode" />
+    <Fc2Library db-only v-else-if="sub === 'fc2db' && fc2DbMode" />
     <div v-else class="grid gap-5">
-      <USwitch :model-value="fc2DbMode" label="FC2 DB모드" description="켜면 'FC2 DB모드' 탭이 생깁니다. 라이브러리에 안 보이는 폴더를 스캔해 DB를 미리 만들고 확인합니다." @update:model-value="v => setFc2DbMode(!!v)" />
+      <USwitch :model-value="fc2DbMode" label="FC2DB" description="폴더 등록 없이 저장된 작품 정보를 조회하고 편집하는 탭을 표시합니다." @update:model-value="v => setFc2DbMode(!!v)" />
       <USwitch :model-value="shotMode ?? false" :disabled="shotMode === undefined" label="샘플 이미지 캐시 설정"
         description="끄면 펼칠 때 FANZA·FC2 샘플 이미지와 영상을 브라우저에 하루 동안 캐싱합니다. 켜면 DB 수집 시 서버에 영구 저장합니다. 이미 저장한 파일은 유지됩니다." @update:model-value="screenshots" />
       <p v-if="shotError" role="alert" class="text-error">스크린샷 설정을 확인하지 못했습니다.</p>

@@ -52,5 +52,5 @@ onUnmounted(() => off.forEach(stop => stop()))
     </div>
   </NyaaProgress>
   <p v-else-if="!error">불러오는 중…</p>
-  <TapsPane v-if="detailKey" :key="detailKey" :detail-key="detailKey" :detail-keys="detailKeys" @select="detailKey = $event" @close="message => { detailKey = ''; error = message || '' }" />
+  <TapsPane v-if="detailKey" :detail-key="detailKey" :detail-keys="detailKeys" @select="detailKey = $event" @close="message => { detailKey = ''; error = message || '' }" />
 </template>
