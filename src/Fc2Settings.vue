@@ -2,6 +2,7 @@
 // 설정 › FC2: DB 요약 · 트랜스코딩 · 영상 폴더(+MetaTube)
 import { computed, onMounted, ref } from 'vue'
 import Fc2Folders from './Fc2Folders.vue'
+import PreviewSettings from './PreviewSettings.vue'
 import TranscodeSettings from './TranscodeSettings.vue'
 
 type Storage = { covers: { files: number; size: number } }
@@ -52,6 +53,7 @@ onMounted(load)
     <TranscodeSettings />
     <h3>영상 폴더</h3>
     <Fc2Folders />
+    <PreviewSettings />
   </section>
 </template>
 <style scoped>

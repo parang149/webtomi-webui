@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 설정 › DB › 배우: 배우 DB 목록·검색·확인 필요·합치기·새 배우
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import SortSelect from './SortSelect.vue'
 import FavSelect from './FavSelect.vue'
 import ActorDetail from './ActorDetail.vue'
@@ -12,10 +12,10 @@ import { fc2DbMode, loadFc2DbMode } from './fc2-db-mode'
 import ViewToggle from './ViewToggle.vue'
 import FilterFold from './FilterFold.vue'
 import JobProgress, { type JobState } from './JobProgress.vue'
-import { MIN_RATINGS, ratingOk } from './rating-filter'
+import { MIN_RATINGS } from './rating-filter'
 import { ppThumb } from './code'
 import { facetOf } from './FacetBar.vue'
-import { actorApi, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, savePresets, tagPresets } from './actors'
+import { actorApi, actorById, actorKey, actorOf, actors, actorTagCounts, loadActors, putActor, savePresets, tagPresets } from './actors'
 
 const toast = useToast()
 // 새로고침해도 그대로(검색어·위 탭·정렬·열린 배우 상세)
@@ -45,7 +45,6 @@ const pageSize = ref([24, 48, 96].includes(Number(localStorage.getItem('actor-pa
 const page = ref(Number(localStorage.getItem('actor-page')) || 1)
 watch(pageSize, v => localStorage.setItem('actor-page-size', String(v)))
 watch(page, v => localStorage.setItem('actor-page', String(v)))
-watch([q, view, sort, pageSize, () => JSON.stringify(f.value), () => tagSel.value.join('|')], () => { page.value = 1 })
 const picked = ref<number[]>([])
 const selecting = ref(false)
 watch(selecting, on => { if (!on) picked.value = [] })
@@ -81,6 +80,7 @@ onMounted(async () => {
   await Promise.all([loadActors(true), loadFc2DbMode()])
   { const o = Number(localStorage.getItem('actor-open')); if (o && actors.value.some(x => x.id === o)) openId.value = o }
   void jobPoll()
+  if (!restore()) await fetchPage()
   loading.value = false
 })
 // 작품 수는 서버가 셈(a.works: lib=영상 폴더, db=DB 폴더에만, 0.7.12-test11) → 큰 작품 목록 없이 바로 정렬. DB 폴더 작품은 DB 모드 켰을 때만 셈
@@ -88,15 +88,6 @@ const dbCount = computed(() => new Map(actors.value.map(a => [a.name, fc2DbMode.
 const count = computed(() => new Map(actors.value.map(a => [a.name, (a.works?.lib || 0) + (fc2DbMode.value ? a.works?.db || 0 : 0)])))
 const kinds = computed(() => new Map(actors.value.map(a => [a.name, new Set(a.works?.kinds || [])])))
 type A = typeof actors.value[number]
-// 필터 항목별 검사. skip은 그 항목 하나를 빼고 개수를 셀 때
-const TESTS: Record<keyof F, (a: A, v: string) => boolean> = {
-  min: (a, v) => ratingOk(a.rating, v),
-  photo: (a, v) => v === 'all' || (v === 'yes') === a.photo > 0,
-  fetched: (a, v) => v === 'all' || (v === 'yes') === (a.links.length > 0 || !!a.info?.fetchedAt),
-  works: (a, v) => v === 'all' || (v === '0' ? !count.value.get(a.name) : v === '1' ? !!count.value.get(a.name) : v === 'db' ? !!dbCount.value.get(a.name) && dbCount.value.get(a.name) === count.value.get(a.name) : !!a.works?.missing),
-  kind: (a, v) => v === 'all' || !!kinds.value.get(a.name)?.has(v),
-}
-const passF = (a: A, skip?: keyof F) => (Object.keys(TESTS) as (keyof F)[]).every(k => k === skip || TESTS[k](a, f.value[k]))
 const OPTS: { key: keyof F; label: string; items: { value: string; label: string }[] }[] = [
   { key: 'min', label: '최저 별점', items: MIN_RATINGS },
   { key: 'photo', label: '사진', items: [{ value: 'all', label: '사진 전체' }, { value: 'yes', label: '사진 있음' }, { value: 'no', label: '사진 없음' }] },
@@ -104,28 +95,50 @@ const OPTS: { key: keyof F; label: string; items: { value: string; label: string
   { key: 'works', label: '작품', items: [{ value: 'all', label: '작품 전체' }, { value: '0', label: '작품 0개' }, { value: '1', label: '1개 이상' }, { value: 'db', label: 'DB에만 있음' }, { value: 'missing', label: '없는 FC2DB 작품 있음' }] },
   { key: 'kind', label: '작품 종류', items: [{ value: 'all', label: '종류 전체' }, { value: 'fc2', label: 'FC2 작품' }, { value: 'other', label: 'FC2 아닌 작품' }] },
 ]
-const isWarn = (a: typeof actors.value[number]) => a.warn && !a.ok && !a.ignored && !a.members?.length
-const warnN = computed(() => actors.value.filter(isWarn).length)
-const base = computed(() => {
-  const k = actorKey(q.value)
-  return actors.value.filter(a => (view.value === 'warn' ? isWarn(a) : view.value === 'fav' ? a.fav : view.value === 'hidden' ? a.ignored || !!a.members?.length : !a.ignored)
-    && (!k || a.names.some(n => actorKey(n).includes(k))) && tagSel.value.every(t => hasT(a, t)))
-})
-const tagItems = computed(() => actorTagCounts.value.map(t => ({ value: t.name, label: t.name, suffix: base.value.filter(a => hasT(a, t.name)).length.toLocaleString() })))
+// 서버가 거르고 정렬해서 한 쪽만 줌(docs/server-paging-plan.md, /api/actors/page). 검색어·필터·태그·정렬은 [검색]으로 적용, 위 탭·쪽은 바로
+type PageRes = { total: number; page: number; pages: number; items: A[]; all: number; warn: number; opts: Record<string, Record<string, number>>; tagCounts: [string, number][]; ids?: number[] }
+const res = ref<PageRes | null>(null)
+type Applied = { q: string; f: F; tags: string[]; sort: string; dir: string }
+const draft = (): Applied => ({ q: q.value.trim(), f: { ...f.value }, tags: [...tagSel.value], sort: sort.value, dir: sortDir.value })
+const applied = ref<Applied>(draft())
+const dirty = computed(() => JSON.stringify(draft()) !== JSON.stringify(applied.value))
+const params = (extra: Record<string, string> = {}) => { const a = applied.value; return new URLSearchParams({ view: view.value, q: a.q, tags: JSON.stringify(a.tags), ...a.f, sort: a.sort, dir: a.dir, db: fc2DbMode.value ? 'true' : 'false', page: String(page.value), size: String(pageSize.value), ...extra }) }
+async function getPage(extra: Record<string, string> = {}): Promise<PageRes> { const r = await fetch('/api/actors/page?' + params(extra)); const d = await r.json().catch(() => null); if (!r.ok) throw new Error(d?.error || '불러오지 못했습니다.'); return d }
+const CACHE_KEY = 'actor-page-cache'
+const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ applied: applied.value, view: view.value, page: page.value, res: res.value, scroll: window.scrollY })) } catch { /* 못 함 */ } }
+let restoring = false
+function restore() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); if (!c?.res) return false
+    restoring = true; applied.value = c.applied; q.value = c.applied.q; f.value = c.applied.f; tagSel.value = c.applied.tags; sort.value = c.applied.sort; sortDir.value = c.applied.dir
+    view.value = c.view; page.value = c.page; res.value = c.res
+    void nextTick(() => { restoring = false; window.scrollTo(0, c.scroll || 0) }); return true
+  } catch { restoring = false; return false }
+}
+let seq = 0
+async function fetchPage() {
+  const my = ++seq
+  try { const d = await getPage(); if (my !== seq) return; res.value = d; page.value = d.page; saveCache() }
+  catch (e) { if (my === seq) toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
+}
+function apply() { applied.value = draft(); page.value = 1; picked.value = []; void fetchPage() }
+function goPage(p: number) { page.value = p; void fetchPage(); window.scrollTo(0, 0) }
+watch(view, () => { if (restoring) return; page.value = 1; void fetchPage() })
+watch(pageSize, () => { if (restoring) return; page.value = 1; void fetchPage() })
+watch(fc2DbMode, () => { if (!restoring && res.value) void fetchPage() })
+const isWarn = (a: A) => a.warn && !a.ok && !a.ignored && !a.members?.length
+const warnN = computed(() => res.value?.warn ?? 0)
+const tagItems = computed(() => (res.value?.tagCounts || []).map(([n, c]) => ({ value: n, label: n, suffix: c.toLocaleString() })))
 // 태그 즐겨찾기 = 자주 쓰는 태그(서버 tag_presets)
 const tagFavs = computed(() => tagPresets.value.map(name => ({ kind: 'tag', name })))
 const hasSel = (t: string) => tagSel.value.some(x => x.toLowerCase() === t.toLowerCase())
 const isPreset = (t: string) => tagPresets.value.some(x => x.toLowerCase() === t.toLowerCase())
 const setPreset = (t: string, on: boolean) => savePresets(on ? [...tagPresets.value, t] : tagPresets.value.filter(x => x.toLowerCase() !== t.toLowerCase()))
-const optItems = computed(() => OPTS.map(o => {
-  const pool = base.value.filter(a => passF(a, o.key))
-  return { ...o, items: o.items.map(i => ({ value: i.value, label: i.value === 'all' ? i.label : `${i.label} (${pool.filter(a => TESTS[o.key](a, i.value)).length})` })) }
-}))
-const list = computed(() => {
-  const l = base.value.filter(a => passF(a))
-  const o = l.sort(sort.value === 'name' ? (x, y) => x.name.localeCompare(y.name) : sort.value === 'rating' ? (x, y) => (y.rating || 0) - (x.rating || 0) : sort.value === 'updated' ? (x, y) => (y.updatedAt || 0) - (x.updatedAt || 0) : (x, y) => (count.value.get(y.name) || 0) - (count.value.get(x.name) || 0))
-  return sortDir.value === natural(sort.value) ? o : o.reverse()
-})
+const optItems = computed(() => OPTS.map(o => ({ ...o, items: o.items.map(i => ({ value: i.value, label: i.value === 'all' ? i.label : `${i.label} (${res.value?.opts?.[o.key]?.[i.value] ?? 0})` })) })))
+const total = computed(() => res.value?.total ?? 0)
+// 고친 배우는 받아 둔 배우 표(store) 값으로 보임
+const list = computed<A[]>(() => (res.value?.items || []).map(x => actorById.value.get(x.id) ?? x))
+async function allIds() { return (await getPage({ ids: 'true', size: '1', page: '1' })).ids || [] }
 // 정보 한 번에 가져오기(서버 작업)
 const job = ref<JobState | null>(null)
 const jobShown = ref(false)
@@ -141,10 +154,10 @@ async function jobPoll() {
   const was = job.value?.running
   try { const r = await fetch('/api/actors/fetch'); if (r.ok) job.value = await r.json() } catch { /* 무시 */ }
   if (job.value?.running) jobShown.value = true
-  else if (was) { await loadActors(true); toast.add({ title: `배우 정보 가져오기 끝 · 가져옴 ${job.value?.ok || 0} · 못 찾음 ${job.value?.missing || 0} · 실패 ${job.value?.failed || 0}`, description: job.value?.note || undefined, color: job.value?.note ? 'warning' : 'success', duration: 6000 }) }
+  else if (was) { await loadActors(true); void fetchPage(); toast.add({ title: `배우 정보 가져오기 끝 · 가져옴 ${job.value?.ok || 0} · 못 찾음 ${job.value?.missing || 0} · 실패 ${job.value?.failed || 0}`, description: job.value?.note || undefined, color: job.value?.note ? 'warning' : 'success', duration: 6000 }) }
 }
 async function startFetch() {
-  const ids = askPicked.value ? picked.value : list.value.map(a => a.id)
+  const ids = askPicked.value ? picked.value : await allIds()
   ask.value = false
   const r = await actorApi('/api/actors/fetch', 'POST', { ids, refetch: refetch.value })
   if (!r.ok) return toast.add({ title: r.error || '실패', color: 'error' })
@@ -152,11 +165,19 @@ async function startFetch() {
 }
 const stopFetch = async () => { await fetch('/api/actors/fetch/stop', { method: 'POST' }); toast.add({ title: '지금 배우를 마치고 멈춥니다', duration: 1500 }) }
 function openName(n: string) { const a = actors.value.find(x => x.name === n); if (a) openId.value = a.id }
-const pageCount = computed(() => Math.max(1, Math.ceil(list.value.length / pageSize.value)))
-const pageItems = computed(() => list.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-watch([pageCount, loading], ([n]) => { if (!loading.value && page.value > n) page.value = n })
-const actorNav = computed(() => { const i = list.value.findIndex(x => x.id === openId.value); return i >= 0 ? { index: i, total: list.value.length } : null })
-function closeDetail() { const i = list.value.findIndex(x => x.id === openId.value); if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1; openId.value = null; editNew.value = false }
+const pageCount = computed(() => res.value?.pages ?? 1)
+const pageItems = list
+const actorNav = computed(() => { const i = list.value.findIndex(x => x.id === openId.value); return i >= 0 ? { index: (page.value - 1) * pageSize.value + i, total: total.value } : null })
+function stepActor(d: number) {
+  const i = list.value.findIndex(x => x.id === openId.value)
+  const n = list.value[i + d]
+  if (n) { editNew.value = false; openId.value = n.id; return }
+  const np = page.value + (d > 0 ? 1 : -1)
+  if (i < 0 || np < 1 || np > pageCount.value) return
+  page.value = np; void fetchPage().then(() => { const l = list.value; if (l.length) { editNew.value = false; openId.value = (d > 0 ? l[0] : l[l.length - 1])!.id } })
+}
+function closeDetail() { openId.value = null; editNew.value = false; saveCache() }
+async function pickAll() { picked.value = await allIds() }
 const detailWorks = computed(() => { const a = actors.value.find(x => x.id === openId.value); return a ? works.value.filter(w => w.names.includes(a.name)).map(w => ({ key: w.key, code: w.key, title: w.title, thumb: w.thumb && bust(w.thumb), db: w.db })) : [] })
 const pick = (id: number) => { picked.value = picked.value.includes(id) ? picked.value.filter(x => x !== id) : [...picked.value, id] }
 async function merge() {
@@ -164,7 +185,7 @@ async function merge() {
   if (sel.length < 2 || !confirm(`'${sel[0].name}'(으)로 합칠까요?\n${sel.slice(1).map(a => a.name).join(', ')}의 이름이 모두 예명으로 들어갑니다.`)) return
   const r = await actorApi('/api/actors/merge', 'POST', { into: sel[0].id, from: sel.slice(1).map(a => a.id) })
   if (!r.ok) return toast.add({ title: r.error || '실패', color: 'error' })
-  picked.value = []; await loadActors(true); toast.add({ title: '합쳤습니다.', color: 'success' })
+  picked.value = []; await loadActors(true); void fetchPage(); toast.add({ title: '합쳤습니다.', color: 'success' })
 }
 async function create() {
   const name = nf.value.name.trim(); if (!name || taken.value.length) return
@@ -181,13 +202,14 @@ async function create() {
   <section class="grid gap-3">
     <h2 class="text-lg font-bold">배우</h2>
     <p class="text-sm text-muted">출연자 이름마다 배우가 자동으로 생깁니다. 같은 사람은 합치면 다른 이름이 예명으로 들어가고, 라이브러리 필터·상세에서 한 사람으로 보입니다.</p>
-    <UTabs v-model="view" :content="false" size="sm" :items="[{ label: `전체 ${actors.filter(a => !a.ignored).length}`, value: 'all' }, { label: `확인 필요 ${warnN}`, value: 'warn' }, { label: '즐겨찾기', value: 'fav' }, { label: '숨김·묶음', value: 'hidden' }]" />
+    <UTabs v-model="view" :content="false" size="sm" :items="[{ label: `전체 ${res?.all ?? 0}`, value: 'all' }, { label: `확인 필요 ${warnN}`, value: 'warn' }, { label: '즐겨찾기', value: 'fav' }, { label: '숨김·묶음', value: 'hidden' }]" />
     <div class="flex flex-wrap gap-2 items-center">
-      <UInput v-model="q" icon="i-lucide-search" placeholder="이름·예명 검색" class="w-[22rem] max-w-full"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
+      <UInput v-model="q" icon="i-lucide-search" placeholder="이름·예명 검색" @keydown.enter="apply" class="w-[22rem] max-w-full"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
+      <UButton :variant="dirty ? 'solid' : 'soft'" icon="i-lucide-search" @click="apply">검색</UButton>
       <ViewToggle v-model="layout" label="배우 보기 방식" />
     </div>
     <FilterFold storage-key="actor-filter-open" :active="activeN">
-      <UButton v-if="activeN" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" class="justify-self-start" @click="f = { ...F0 }; tagSel = []">필터 모두 해제</UButton>
+      <UButton v-if="activeN" size="sm" variant="soft" color="neutral" icon="i-lucide-rotate-ccw" class="justify-self-start" @click="f = { ...F0 }; tagSel = []; apply()">필터 모두 해제</UButton>
       <div class="filter-grid">
         <div class="filter-col">
           <USelectMenu v-model="tagSel" :items="tagItems" value-key="value" multiple placeholder="태그" aria-label="태그 필터" class="w-full">
@@ -208,13 +230,13 @@ async function create() {
     </FilterFold>
     <div class="flex flex-wrap gap-2 items-center">
       <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-download" :disabled="!!job?.running" @click="askPicked = picked.length > 0; ask = true">정보 한 번에 가져오기</UButton>
-      <span class="text-sm text-muted">{{ list.length }}명</span>
+      <span class="text-sm text-muted">{{ total }}명</span>
     </div>
     <JobProgress v-if="job && jobShown" :job="job" title="배우 정보 가져오기" @stop="stopFetch" @close="jobShown = false" @open="openName" />
     <UModal v-model:open="ask" title="배우 정보 한 번에 가져오기">
       <template #body>
         <div class="grid gap-3 text-sm">
-          <URadioGroup v-model="askPicked" :items="[{ label: `지금 목록 ${list.length}명`, value: false }, { label: `고른 배우 ${picked.length}명`, value: true, disabled: !picked.length }]" />
+          <URadioGroup v-model="askPicked" :items="[{ label: `지금 목록 ${total}명`, value: false }, { label: `고른 배우 ${picked.length}명`, value: true, disabled: !picked.length }]" />
           <UCheckbox v-model="refetch" label="이미 가져온 배우도 다시 가져오기" />
           <p class="text-muted">배우마다 FC2DB 번호가 있으면 FC2DB(사진·예명·출연작), 번호가 없거나 사진이 없으면 MetaTube에서 이름이 정확히 같은 배우만 저장합니다. 사진은 없을 때만 넣고, 예명은 더하기만 합니다. 배우 사이 2~4초 쉬어서 700명이면 1시간쯤 걸립니다. 화면을 닫아도 서버에서 계속합니다.</p>
           <div class="flex justify-end gap-2"><UButton variant="ghost" color="neutral" @click="ask = false">취소</UButton><UButton icon="i-lucide-download" @click="startFetch">시작</UButton></div>
@@ -224,13 +246,13 @@ async function create() {
     <div class="flex flex-wrap gap-2 items-center">
       <UButton size="sm" variant="soft" icon="i-lucide-plus" @click="newOpen = true">새 배우</UButton>
       <UButton size="sm" :variant="selecting ? 'solid' : 'soft'" color="neutral" icon="i-lucide-list-checks" @click="selecting = !selecting">{{ selecting ? `${picked.length}명 선택` : '선택' }}</UButton>
-      <template v-if="selecting"><UButton size="sm" variant="ghost" color="neutral" @click="picked = list.map(a => a.id)">전체 선택 ({{ list.length }})</UButton></template>
+      <template v-if="selecting"><UButton size="sm" variant="ghost" color="neutral" @click="pickAll">전체 선택 ({{ total }})</UButton></template>
       <template v-if="picked.length"><UButton size="sm" :disabled="picked.length < 2" icon="i-lucide-merge" @click="merge">합치기</UButton><UButton size="sm" variant="ghost" color="neutral" @click="picked = []">해제</UButton></template>
     </div>
     <p v-if="loading" class="text-sm text-muted">불러오는 중…</p>
     <template v-else>
-      <p class="text-sm text-muted flex flex-wrap items-center gap-2"><span>{{ list.length.toLocaleString() }}명<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, list.length).toLocaleString() }})</template></span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
-      <div v-if="pageCount > 1" class="pager"><UPagination v-model:page="page" :total="list.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
+      <p class="text-sm text-muted flex flex-wrap items-center gap-2"><span>{{ total.toLocaleString() }}명<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, total).toLocaleString() }})</template></span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
+      <div v-if="pageCount > 1" class="pager"><UPagination :page="page" :total="total" @update:page="goPage" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
     </template>
     <div v-if="layout === 'grid'" class="cards">
       <div v-for="a in pageItems" :key="a.id" class="card" :class="{ on: picked.includes(a.id) }">
@@ -247,7 +269,7 @@ async function create() {
         </button>
       </li>
     </ul>
-    <div v-if="pageCount > 1" class="pager"><UPagination v-model:page="page" :total="list.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
+    <div v-if="pageCount > 1" class="pager"><UPagination :page="page" :total="total" @update:page="goPage" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
     <UModal v-model:open="newOpen" title="새 배우">
       <template #body>
         <div class="grid gap-3">
@@ -259,7 +281,7 @@ async function create() {
         </div>
       </template>
     </UModal>
-    <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" :nav="work ? null : actorNav" @tag="t => { tagSel = [t]; closeDetail() }" @close="closeDetail" @open="openWork" @step="d => { const n = list[(actorNav?.index ?? -1) + d]; if (n) { editNew = false; openId = n.id } }" />
+    <ActorDetail :id="openId" :works="detailWorks" :start-edit="editNew" :nav="work ? null : actorNav" @tag="t => { tagSel = [t]; closeDetail() }" @close="closeDetail" @open="openWork" @step="stepActor" />
     <Fc2Detail :thumb-src="bust" :group="work" :views="(workDb ? libs.d : libs.l)?.watch || {}" :items="Object.values((workDb ? libs.d : libs.l)?.info || {}).map(x => x.item).filter(Boolean)" @close="work = undefined" @actor="id => { work = undefined; openId = id }" @changed="workChanged" @watched="(k, w) => { const x = workDb ? libs.d : libs.l; if (x) x.watch = { ...x.watch, [k]: w } }" />
   </section>
 </template>

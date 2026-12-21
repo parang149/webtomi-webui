@@ -31,14 +31,14 @@ export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false, tags?: str
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import FavSelect from './FavSelect.vue'
-const props = defineProps<{ list: FacetEntry[]; storageKey: string; favorites?: Favorite[] }>()
+const props = defineProps<{ list?: FacetEntry[]; counts?: Record<keyof Facet, [string, number][]>; storageKey: string; favorites?: Favorite[] }>()
 // 즐겨찾기 칩: 누르면 그 조건을 필터에 넣고 빼기
 const favOn = (f: Favorite) => sel.value[FAV_KEY[f.kind]].includes(f.name)
 function favToggle(f: Favorite) {
   const k = FAV_KEY[f.kind], cur = sel.value[k]
   sel.value = { ...sel.value, [k]: cur.includes(f.name) ? cur.filter(x => x !== f.name) : [...cur, f.name] }
 }
-const favCount = (f: Favorite) => props.list.filter(e => favHit(e, f)).length
+const favCount = (f: Favorite) => (props.list || []).filter(e => favHit(e, f)).length
 // 필터로 고른 이름 옆 ♡ → 즐겨찾기(이미 즐겨찾기면 안 보임)
 const emit = defineEmits<{ fav: [kind: Favorite['kind'], name: string, on: boolean] }>()
 const isFav = (kind: Favorite['kind'], name: string) => !!props.favorites?.some(f => f.kind === kind && f.name === name)
@@ -55,7 +55,8 @@ watch(sel, v => localStorage.setItem(props.storageKey, JSON.stringify(v)), { dee
 const counted = computed(() => {
   const m = { tags: new Map<string, number>(), sellers: new Map<string, number>(), actors: new Map<string, number>(), labels: new Map<string, number>() }
   const add = (map: Map<string, number>, k: string) => map.set(k, (map.get(k) || 0) + 1)
-  for (const e of props.list) {
+  if (props.counts) { for (const k of ['tags', 'sellers', 'actors', 'labels'] as const) for (const [v, c] of props.counts[k] || []) m[k].set(v, c); return m }
+  for (const e of props.list || []) {
     if (!facetOk(e, sel.value)) continue
     new Set(e.tags).forEach(t => add(m.tags, t)); new Set(e.actors).forEach(a => add(m.actors, a)); new Set(e.sellers).forEach(x => add(m.sellers, x)); if (e.label) add(m.labels, e.label)
   }

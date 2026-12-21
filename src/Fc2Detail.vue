@@ -3,6 +3,7 @@ import DetailNav from './DetailNav.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
 // FC2 작품 상세창(docs/fc2-detail-split-plan.md): 라이브러리·DB 보기·설정 › DB 배우 탭 공용. 재생 창·편집 창 포함
 import WorkScreenshots from './WorkScreenshots.vue'
+import PreviewButton from './PreviewButton.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { codeFields, urlTitleOf, fmtDuration, ppThumb, srcOf, SRC_COLOR, tagSrc } from './code'
@@ -208,7 +209,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
 
 <template>
   <div class="contents">
-    <WorkDetailModal :open="!!g" :title="shownTitle(g)" @update:open="v => { if (!v) emit('close') }">
+    <WorkDetailModal no-guard :open="!!g" :title="shownTitle(g)" @update:open="v => { if (!v) emit('close') }">
       <template v-if="g && nav" #footer><DetailNav v-bind="nav" :busy="!!dBusy" @step="go" /></template>
       <template #body>
         <div v-if="g" ref="dBody" class="fc2-g">
@@ -255,10 +256,11 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
           <dl class="sub">
             <template v-if="g.info?.fc2?.hold"><dt>FC2 정보</dt><dd>보류 (fc2db·FC2 모두 없음)</dd></template>
             <template v-else-if="g.code && g.site === 'fc2' && !g.info?.fc2"><dt>FC2 정보</dt><dd>아직 수집 안 함 (확장 FC2 정보 수집)</dd></template>
-            <template v-if="g.code && g.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(g.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(g.code)" target="_blank" rel="noreferrer noopener">FC2</a> · <a :href="ppPage(g.code)" target="_blank" rel="noreferrer noopener">paipancon</a> · <a :href="g.info?.fc2?.javtenUrl || `https://javten.com/search?kw=${g.code}`" target="_blank" rel="noreferrer noopener" :title="g.info?.fc2?.javtenUrl ? 'FC2HUB 작품 페이지' : 'FC2HUB 품번 검색'">FC2HUB</a> · <a :href="supjavUrls(g)[0] || `https://supjav.com/ja/?s=${g.code}`" target="_blank" rel="noreferrer noopener" :title="supjavUrls(g)[0] ? 'supjav 글' : 'supjav 품번 검색'">supjav</a></dd></template>
+            <template v-if="g.code && g.site === 'fc2'"><dt>주소</dt><dd><a :href="fc2db(g.code)" target="_blank" rel="noreferrer noopener">FC2DB</a> · <a :href="fc2page(g.code)" target="_blank" rel="noreferrer noopener">FC2</a> · <a :href="ppPage(g.code)" target="_blank" rel="noreferrer noopener">paipancon</a> · <a :href="g.info?.fc2?.javtenUrl || `https://javten.com/search?kw=${g.code}`" target="_blank" rel="noreferrer noopener" :title="g.info?.fc2?.javtenUrl ? 'FC2HUB 작품 페이지' : 'FC2HUB 품번 검색'">FC2HUB</a> · <a :href="supjavUrls(g)[0] || `https://supjav.com/ja/?s=${g.code}`" target="_blank" rel="noreferrer noopener" :title="supjavUrls(g)[0] ? 'supjav 글' : 'supjav 품번 검색'">supjav</a><template v-if="g.info?.item?.njavUrl"> · <a :href="g.info.item.njavUrl" target="_blank" rel="noreferrer noopener">nJAV</a></template></dd></template>
             <template v-if="g.info?.fc2"><dt>출처 색</dt><dd class="flex flex-wrap items-center gap-1 text-xs"><UBadge v-for="(c, k) in SRC_COLOR" :key="k" size="sm" variant="soft" :color="(c.color as any)">{{ c.label }}</UBadge><UBadge size="sm" variant="outline" color="neutral">직접 넣음</UBadge><span class="text-muted">· 점 = 그 이름을 준 출처(여럿일 때)</span></dd></template>
             <template v-if="g.files.length"><dt>파일</dt><dd><div v-for="f in g.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }}<small v-if="f.manual" class="text-muted"> (품번 직접 지정)</small> · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd></template>
           </dl>
+          <div v-if="g.code && !g.files.length" class="flex flex-wrap gap-2"><PreviewButton :key="'p' + g.key" :code="g.code" :code-key="g.key" /></div>
           <WorkScreenshots v-if="(g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots)?.length" :key="g.key" :code-key="g.key" :shots="g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots ?? []" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="g.info?.item" size="sm" variant="soft" icon="i-lucide-pencil" @click="editorOpen = true">편집</UButton>

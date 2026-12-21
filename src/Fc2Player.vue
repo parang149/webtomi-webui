@@ -4,11 +4,14 @@
 // 키: ←/→ 10초, ↑/↓ 볼륨, F·Enter 전체화면, Space 재생/일시정지 (플레이어 안은 Video.js 단축키, 창 다른 곳은 onKey)
 import '@videojs/html/video/player'
 import '@videojs/html/video/skin'
+import './video-skin-tweak'
 import '@videojs/html/ui/hotkey'
 import '@videojs/html/media/hlsjs-video'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
-const props = defineProps<{ id: number; name: string }>()
+const props = defineProps<{ id: number; name: string; url?: string; noAutoplay?: boolean; poster?: string }>()
+// url이 있으면(프리뷰 MP4) 그 주소를 바로 재생, 영상 정보·변환 없음
+const streamSrc = computed(() => props.url || `/api/fc2/file/${props.id}/stream`)
 const emit = defineEmits<{ watched: [] }>()
 // 실제로 재생된 시간이 10초를 넘으면 한 번만 '봤음'(창을 열 때마다 1회)
 let played = 0, lastT = -1, counted = false
@@ -67,6 +70,7 @@ function onHlsErr() { if (tc.value) { error.value = '변환 재생에 실패했�
 
 async function load() {
   error.value = ''
+  if (props.url) { probe.value = { container: 'mp4', vcodec: 'h264', vtag: null, acodec: 'aac', duration: 0, direct: true }; ready.value = true; await nextTick(); player.value?.focus(); return }
   try {
     const r = await fetch(`/api/fc2/file/${props.id}`)
     const d = await r.json()
@@ -102,25 +106,25 @@ onBeforeUnmount(() => { stopTc(); clearTimeout(timer); clearInterval(qTimer); wi
     <template v-else-if="probe">
       <p v-if="unsupported" role="alert" class="auth-help">이 기기(브라우저)는 {{ probe.vcodec?.toUpperCase() }} 영상을 재생하지 못할 수 있습니다.</p>
       <div v-if="mode === 'native' && playing" ref="player" tabindex="-1" class="player-box">
-        <video v-if="ready && !tc" class="player-skin" controls :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
-        <hlsjs-video v-else :key="src" class="player-skin" controls :src="src" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="onHlsErr" />
+        <video v-if="ready && !tc" class="player-skin" controls :src="streamSrc" playsinline :autoplay="!noAutoplay" :poster="poster" preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
+        <hlsjs-video v-else :key="src" class="player-skin" controls :src="src" playsinline :autoplay="!noAutoplay" :poster="poster" @timeupdate="onTime" @seeking="lastT = -1" @error="onHlsErr" />
       </div>
       <video-player v-else-if="playing" ref="player" tabindex="-1" class="player-box">
         <video-skin :class="['player-skin', { flat: mode === 'flat' }]">
-          <video v-if="ready && !tc" :src="`/api/fc2/file/${id}/stream`" playsinline autoplay preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
-          <hlsjs-video v-else :key="src" :src="src" playsinline autoplay @timeupdate="onTime" @seeking="lastT = -1" @error="onHlsErr" />
+          <video v-if="ready && !tc" :src="streamSrc" playsinline :autoplay="!noAutoplay" :poster="poster" preload="metadata" @timeupdate="onTime" @seeking="lastT = -1" />
+          <hlsjs-video v-else :key="src" :src="src" playsinline :autoplay="!noAutoplay" :poster="poster" @timeupdate="onTime" @seeking="lastT = -1" @error="onHlsErr" />
         </video-skin>
         <media-hotkey keys="Enter" action="toggleFullscreen" />
       </video-player>
       <p v-else class="auth-help">{{ hlsFailed ? '바로 재생(HLS)에 실패해 변환합니다. ' : '' }}{{ tcBusy ? '변환 준비 중…' : '이 파일은 바로 재생할 수 없습니다. [변환해서 보기]를 누르세요.' }}</p>
-      <div class="flex flex-wrap items-center gap-2">
+      <div v-if="!url" class="flex flex-wrap items-center gap-2">
         <UButton v-if="!tc" size="xs" variant="soft" color="neutral" icon="i-lucide-cpu" :loading="tcBusy" @click="startTc">변환해서 보기</UButton>
         <UButton v-else size="xs" variant="soft" color="neutral" icon="i-lucide-file-video" @click="stopTc">원본으로 보기</UButton>
         <span v-if="tc" class="text-xs text-primary">변환 재생 · {{ tc.device }} · 풀기 {{ tc.decode }} · {{ tc.height }}p</span>
         <span v-else-if="iphoneRisk" class="text-xs text-warning">이 기기에선 세로 4K H.264가 떨릴 수 있습니다.</span>
         <span class="ms-auto"><slot name="menu" /></span>
       </div>
-      <p class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분<template v-if="drop"> · 놓친 프레임 {{ drop.d }} / {{ drop.t }}</template> · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
+      <p v-if="!url" class="auth-help">{{ name }} · {{ codecName }}<template v-if="probe.fps"> · {{ +probe.fps.toFixed(2) }}fps</template> · {{ Math.round(probe.duration / 60) }}분<template v-if="drop"> · 놓친 프레임 {{ drop.d }} / {{ drop.t }}</template> · ←/→ 10초 · ↑/↓ 볼륨 · F·Enter 전체화면 · Space 재생/일시정지</p>
     </template>
     <p v-else class="auth-help"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 영상 정보를 읽는 중…</p>
   </div>
@@ -134,6 +138,8 @@ onBeforeUnmount(() => { stopTc(); clearTimeout(timer); clearInterval(qTimer); wi
 </style>
 
 <style>
+/* 플레이어는 모든 모서리 직각(영상 칸·재생 막대·버튼) */
+video-skin, video-skin * { --media-border-radius: 0 !important; --media-video-border-radius: 0 !important; border-radius: 0 !important }
 /* 비교용 '효과 끈 스킨': 유리(흐림) 효과·둥근 모서리 없음 */
 video-skin.flat, video-skin.flat * { --media-backdrop-filter-surface: none !important; --media-backdrop-filter-indicator: none !important; --media-backdrop-filter-dialog: none !important; --media-border-radius: 0 !important; --media-video-border-radius: 0 !important; backdrop-filter: none !important }
 </style>

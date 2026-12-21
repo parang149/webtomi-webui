@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { nyaa, type SearchHit, type Slot } from './nyaa'
 import NyaaPath from './NyaaPath.vue'
+import PreviewMany from './PreviewMany.vue'
 
 const props = defineProps<{ items: SearchHit[]; disabled: boolean; dbBusy: boolean }>()
 const emit = defineEmits<{ clear: []; started: [] }>()
@@ -76,6 +77,7 @@ async function run(destination?: Slot) {
     <span class="text-sm">선택 {{ items.length }}건</span>
     <UButton size="sm" icon="i-lucide-download" :disabled="disabled || running || !items.length" @click="start">선택 다운로드</UButton>
     <UButton size="sm" variant="soft" icon="i-lucide-refresh-cw" :disabled="disabled || dbBusy || running || !coded.length" @click="run()">선택 DB 갱신</UButton>
+    <PreviewMany :items="coded.map(h => ({ code: h.code!, key: h.key }))" :disabled="disabled || running" @done="emit('clear')" />
     <span role="status" class="text-sm text-muted">{{ status }}</span>
   </div>
   <details v-if="failed.length" class="text-sm text-error">

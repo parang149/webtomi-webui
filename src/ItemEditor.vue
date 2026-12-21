@@ -12,7 +12,7 @@ const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ save: [fields: Record<string, any>]; clearFrames: []; uploaded: [] }>()
 
-const STATUS = [{ value: 'unread', label: '미확인' }, { value: 'reviewing', label: '확인 중' }, { value: 'done', label: '완료' }]
+const STATUS = [{ value: 'unread', label: '미확인' }, { value: 'reviewing', label: '보류' }, { value: 'done', label: '완료' }]
 const list = (s: string) => [...new Set(s.split(/[,，\n]/).map(x => x.trim()).filter(Boolean))]
 const makerText = (m: any[] = []) => m.map(x => x.site ? `${x.code} (${x.site})` : x.code).join(', ')
 const f = reactive({ title: '', status: 'unread', note: '', tags: '', code: '', filled: false,

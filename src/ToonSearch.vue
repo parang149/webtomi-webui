@@ -18,8 +18,7 @@ import GalleryCard from './GalleryCard.vue'
 import GalleryDetail from './GalleryDetail.vue'
 import { readingHistory, readBadge } from './reading-history'
 
-type LocalSeries = { title: string; episodes: { id: number; title: string }[] }
-const props = defineProps<{ site: ComicSite; detailItem?: ToonSeries; readerDetail?: boolean; localSeries?: Map<number, LocalSeries> }>()
+const props = defineProps<{ site: ComicSite; detailItem?: ToonSeries; readerDetail?: boolean; ownedKeys?: Set<string> }>()
 const emit = defineEmits<{ detail: [ToonSeries]; closeDetail: []; read: [ToonSeriesInfo, ToonEpisode]; libraryChanged: [] }>()
 
 const query = ref('')
@@ -118,9 +117,11 @@ async function loadInfo(series: ToonSeries) {
     if (!request.signal.aborted) info.value = value
   } catch {
     if (request.signal.aborted) return
-    const local = props.localSeries?.get(series.id)
-    if (local) info.value = { site: props.site, id: series.id, title: local.title, thumb: null, artists: [], genres: [], episodes: local.episodes.map(({ id, title }) => ({ id, title, date: null })) }
-    infoError.value = local ? `${comicLabel(props.site)} 서버에 연결하지 못해 받은 회차만 표시합니다.` : '회차 목록을 불러오지 못했습니다.'
+    // 서버에 연결 안 되면 받은 회차만(라이브러리에서)
+    const local = await fetch(`/api/library/toon-series?site=${props.site}&series=${series.id}`).then(r => r.ok ? r.json() : null).catch(() => null) as { title: string | null; episodes: { id: number; title: string }[] } | null
+    if (request.signal.aborted) return
+    if (local?.episodes.length) info.value = { site: props.site, id: series.id, title: local.title || series.title, thumb: null, artists: [], genres: [], episodes: local.episodes.map(({ id, title }) => ({ id, title, date: null })) }
+    infoError.value = local?.episodes.length ? `${comicLabel(props.site)} 서버에 연결하지 못해 받은 회차만 표시합니다.` : '회차 목록을 불러오지 못했습니다.'
   } finally { if (infoRequest === request) loadingInfo.value = false }
 }
 const displayed = ref<ToonSeries>()
@@ -141,7 +142,7 @@ const continueEpisode = computed(() => {
   return series.episodes.find(episode => episode.id === last) ?? series.episodes[0]
 })
 const continueLabel = computed(() => !info.value || lastRead(info.value.id) === undefined ? '첫 회 읽기' : '이어 읽기')
-const downloaded = computed(() => new Set(info.value ? (props.localSeries?.get(info.value.id)?.episodes ?? []).map(e => e.id) : []))
+const downloaded = computed(() => new Set(info.value ? info.value.episodes.map(e => e.id).filter(id => props.ownedKeys?.has(`${props.site}:${id}`)) : []))
 const jobStatus = ref<Record<number, string>>({})
 const activeStatuses = ['queued', 'downloading', 'pausing', 'cancelling', 'finalizing']
 const downloadError = ref('')

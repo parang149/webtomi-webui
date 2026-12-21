@@ -5,11 +5,13 @@ import { nyaa, titleColor, type SearchHit } from './nyaa'
 import { loadTaps, type VaultItem } from './vault-client'
 import { coalesce, onLive } from './live'
 import { thumbOf, titleOf, workThumb } from './code'
+import PreviewButton from './PreviewButton.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
 import WorkSummary from './WorkSummary.vue'
 import { keyStep, swipeBlocked, swipeStep } from './swipe-nav'
 import NyaaDownload from './NyaaDownload.vue'
+import NyaaDbJob from './NyaaDbJob.vue'
 import NyaaBatch from './NyaaBatch.vue'
 import NyaaPlay from './NyaaPlay.vue'
 
@@ -182,23 +184,8 @@ function reset() {
   void search(1, '', 'date', true, true)
 }
 const toast = useToast()
-type DbJob = { running:boolean; stop:boolean; done:number; total:number; current?:string; ok:number; missing:number; failed:number }
-const job = ref<DbJob | null>(null)
-const unfinished = computed(() => !!job.value && job.value.done < job.value.total)
-const changing = ref(false)
-const readJob = coalesce(async () => {
-  const r = await fetch('/api/meta/nyaa', { cache:'no-store' })
-  if (r.ok) job.value = await r.json()
-})
-async function toggleJob() {
-  if (!job.value || changing.value) return
-  changing.value = true
-  try {
-    const r = await fetch(job.value.running ? '/api/meta/stop?nyaa=1' : '/api/meta/nyaa', { method:'POST' })
-    if (!r.ok) throw new Error((await r.json()).error)
-  } catch(e) { toast.add({ title:String(e), color:'error' }) }
-  finally { await readJob(); changing.value = false }
-}
+const dbBusy = ref(false)
+const dbJob = ref<InstanceType<typeof NyaaDbJob>>()
 const index = computed(() => results.value?.findIndex(i => i.hash === selected.value?.hash) ?? -1)
 const detailBody = ref<HTMLElement>()
 function move(step: number) {
@@ -294,8 +281,7 @@ onActivated(() => {
     previousDetail = undefined
   })
   if (results.value) void refreshMarks()
-  void readJob()
-  offMarks = [onLive('nyaajob', readJob), onLive('sync', readJob), onLive('sync', refreshMarks), onLive('vault', refreshMarks), onLive('nyaa', data => {
+  offMarks = [onLive('sync', refreshMarks), onLive('vault', refreshMarks), onLive('nyaa', data => {
     const event = JSON.parse(data)
     if (event.viewed) viewed.value.add(event.viewed)
     if (event.cleared || pageKeys.value.has(event.key)) void refreshMarks()
@@ -372,21 +358,10 @@ watch(selected, (hit, _, cleanup) => {
           {{ selecting ? '선택 종료' : '선택' }}
         </UButton>
         <span v-if="results" class="text-sm text-muted break-all">{{ query || '최신 목록' }} · {{ results.length }}건</span>
-        <div v-if="job?.total" class="flex flex-wrap items-center gap-2 text-sm grow basis-80 min-w-0">
-          <div class="grid gap-1 grow min-w-0" role="status">
-            <span class="break-all">DB {{ !unfinished ? '수집 완료' : !job.running ? '중지됨' : job.stop ? '중지 중…' : '수집 중' }}
-              {{ job.done }}/{{ job.total }} ({{ Math.floor(100 * job.done / job.total) }}%) {{ job.current }}</span>
-            <UProgress :model-value="job.done" :max="job.total" size="sm" aria-label="DB 수집 진행률" />
-            <span class="text-xs text-muted">성공 {{ job.ok }} · 정보 없음 {{ job.missing }} · 실패 {{ job.failed }}</span>
-          </div>
-          <UButton v-if="unfinished" size="sm" variant="soft" :loading="changing" :disabled="job.running && job.stop"
-            :color="job.running ? 'error' : 'neutral'" :icon="job.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="toggleJob">
-            {{ !job.running ? '재시작' : job.stop ? '중지 중…' : '중지' }}
-          </UButton>
-        </div>
+        <NyaaDbJob ref="dbJob" v-model:busy="dbBusy" class="grow basis-80" />
       </div>
     <template v-if="results">
-      <NyaaBatch v-if="selecting" v-model:running="batching" :items="chosen" :disabled="busy" :db-busy="unfinished" @started="readJob" @clear="checked.clear()" />
+      <NyaaBatch v-if="selecting" v-model:running="batching" :items="chosen" :disabled="busy" :db-busy="dbBusy" @started="dbJob?.read()" @clear="checked.clear()" />
       <UTable :data="results" :columns="selecting ? tableColumns : columns" caption="Nyaa 검색 결과" empty="검색 결과가 없습니다."
         :meta="{ class: { tr: row => status(row.original)?.row ?? '' } }"
         class="min-w-0 overflow-x-auto" :ui="{ base: 'min-w-[740px] w-full', th: 'px-2 bg-elevated', td: 'px-2 py-3 text-sm' }">
@@ -421,6 +396,7 @@ watch(selected, (hit, _, cleanup) => {
       <template #body>
         <div v-if="selected" ref="detailBody" class="fc2-g" @touchstart.passive="touchStart" @touchend.passive="touchEnd">
           <WorkSummary :item="work" :code="selected.code" :image="thumb" copy-labels>
+            <template v-if="selected.code && !download?.transfer?.done" #shots><PreviewButton :key="'p' + selected.key" :code="selected.code" :code-key="selected.key" /></template>
             <template v-if="download?.transfer?.done || work?.url" #side>
             <div class="flex flex-wrap gap-2">
               <UButton v-if="work?.url && /^https?:/.test(work.url)" :to="work.url" target="_blank" icon="i-lucide-external-link" variant="soft">새 탭에서 열기</UButton>

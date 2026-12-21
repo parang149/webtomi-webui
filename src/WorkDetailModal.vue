@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-defineProps<{ title: string; titleClass?: string }>()
+import { useBackGuard } from './back-guard'
+import BackConfirm from './BackConfirm.vue'
+const props = defineProps<{ title: string; titleClass?: string; noGuard?: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
+// 뒤로 가기 하면 닫을지 물음(Fc2Detail은 자기 것을 씀)
+const { backAsk, backLeave, backStay } = useBackGuard(() => open.value && !props.noGuard, () => { open.value = false })
 const mq = window.matchMedia('(max-width: 639px)')
 const mobile = ref(mq.matches)
 const resize = () => { mobile.value = mq.matches }
@@ -15,6 +19,7 @@ onUnmounted(() => mq.removeEventListener('change', resize))
     <template #body><slot name="body" /></template>
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
   </UModal>
+  <BackConfirm v-if="!noGuard" :open="backAsk" @stay="backStay" @leave="backLeave" />
 </template>
 
 <style>

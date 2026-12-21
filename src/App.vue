@@ -20,7 +20,7 @@ const workTab = ref<'downloads' | 'library'>('downloads')
 import ViewToggle from './ViewToggle.vue'
 import GalleryCard from './GalleryCard.vue'
 import EqualTabs from './EqualTabs.vue'
-import { scrollToControls, useIncremental } from './incremental'
+import { scrollToControls } from './incremental'
 import GalleryDetail from './GalleryDetail.vue'
 import SourceTabs from './SourceTabs.vue'
 import RedditPane from './RedditPane.vue'
@@ -49,11 +49,21 @@ const menu = [
 
 type ToonBook = { site?: ComicSite; series: number; seriesTitle: string; episodes: { id: number; title: string }[]; local?: boolean }
 type Book = { id: string; title: string; pages: number; remote?: boolean; ehentaiToken?: string; toon?: ToonBook; ehentaiDetails?: EhentaiDetails; readable?: boolean; formats?: string[]; download_sort_at?: number; metadata?: { id?: number; ehentai_id?: number; source?: string; toon_series?: number; toon_episode?: number; series_title?: string; title?: string; type?: string; language?: string; artists?: string[]; groups?: string[]; parodys?: string[]; characters?: string[]; tags?: {tag:string;female?:number;male?:number}[]; uploader?: string; uploaded?: string; downloaded_at?: number; comicinfo_updated_at?: number; ehentai_token?: string } }
-const books = ref<Book[]>([])
+// 받은 작품은 열쇠만(hitomi:번호·ehentai:번호·toon:회차·wolf:회차). 작품 전체 목록은 안 받음(docs/server-paging-plan.md)
+const ownedKeys = ref(new Set<string>())
+const readBooks = ref<Record<string, Book>>({})
+async function loadKeys() {
+  try {
+    const [k, r] = await Promise.all([fetch('/api/library/owned-keys'), fetch('/api/library/read-books')])
+    if (k.ok) ownedKeys.value = new Set((await k.json()).keys)
+    if (r.ok) readBooks.value = await r.json()
+  } catch { /* 표시만 덜 됨 */ }
+}
+const keyNums = (p: string) => [...ownedKeys.value].flatMap(k => k.startsWith(p) ? [Number(k.slice(p.length))] : [])
 // 받은 작품: 라이브러리 목록 + 서버 hitomi.sqlite3(같은 번호 작품이면 Hitomi·E-Hentai 어느 쪽에서 받아도 둘 다 받음)
 const owned = ref<{ hitomi: number[]; ehentai: number[] }>({ hitomi: [], ehentai: [] })
-const downloadedIds = computed(() => new Set([...books.value.flatMap(book => Number(book.metadata?.id) > 0 ? [Number(book.metadata?.id)] : []), ...owned.value.hitomi]))
-const downloadedEhentaiIds = computed(() => new Set([...books.value.flatMap(book => book.metadata?.ehentai_id ? [Number(book.metadata.ehentai_id)] : []), ...owned.value.ehentai]))
+const downloadedIds = computed(() => new Set([...keyNums('hitomi:'), ...owned.value.hitomi]))
+const downloadedEhentaiIds = computed(() => new Set([...keyNums('ehentai:'), ...owned.value.ehentai]))
 async function loadOwned() { try { const r = await fetch('/api/galleries/owned'); if (r.ok) owned.value = await r.json() } catch { /* 표시만 덜 됨 */ } }
 type Screen = {
   key: string
@@ -185,49 +195,27 @@ const redditStoredCount = ref(0)
 const librarySource = storedOption('library-source', ['hitomi', 'ehentai', 'toon', 'reddit', 'fc2'], 'hitomi')
 const isComic = (book: Book) => book.metadata?.source === 'toon' || book.metadata?.source === 'wolf'
 const bookSource = (book: Book) => isComic(book) ? 'toon' : book.metadata?.source === 'ehentai' || book.metadata?.ehentai_id ? 'ehentai' : 'hitomi'
-// Downloaded 일일툰 episodes, grouped by series (oldest episode first).
-type LocalSeries = { title: string; episodes: { id: number; title: string; book: Book }[] }
-const toonLocalSeries = computed(() => {
-  const sites: Record<ComicSite, Map<number, LocalSeries>> = { toon: new Map(), wolf: new Map() }
-  for (const book of books.value) {
-    const m = book.metadata
-    if (!isComic(book) || !m?.toon_series || !m.toon_episode || book.readable === false) continue
-    const series = sites[m.source as ComicSite]
-    const entry = series.get(m.toon_series) ?? { title: m.series_title || book.title, episodes: [] }
-    entry.episodes.push({ id: m.toon_episode, title: book.title, book })
-    series.set(m.toon_series, entry)
-  }
-  for (const series of Object.values(sites)) for (const entry of series.values()) entry.episodes.sort((a, b) => a.id - b.id)
-  return sites
-})
-// The library shows one card per series instead of one per episode.
-const libraryBooks = computed(() => {
-  const others = books.value.filter(book => !isComic(book))
-  const series = (['toon', 'wolf'] as const).flatMap(site => [...toonLocalSeries.value[site]].map(([id, entry]): Book => ({
-    id: `${site}-series:${id}`, title: entry.title, pages: entry.episodes.length, readable: true,
-    download_sort_at: Math.max(...entry.episodes.map(e => e.book.download_sort_at ?? 0)),
-    metadata: { source: site, toon_series: id, title: entry.title },
-  })))
-  return [...others, ...series]
-})
 const readingFilter = storedOption('library-reading-filter', ['all', 'unread', 'reading', 'read'], 'all')
 const sort = storedOption('library-sort', ['title', 'recent', 'artist', 'download'], 'title')
 const sortDirection = storedOption('library-sort-direction', ['asc', 'desc'], 'asc')
 const libraryLayout = storedOption('library-layout', ['grid', 'list'], 'grid')
 // 라이브러리 선택(동작은 나중에): 출처·필터를 바꿔도 유지
 const libSelecting = ref(false), libPicked = ref(new Set<string>())
-const isLibraryBook = (b?: Book | null) => !!b && !/^(toon|wolf)-/.test(b.id) && books.value.some(x => x.id === b.id)
+const isLibraryBook = (b?: Book | null) => !!b && !b.remote && !b.toon && !b.ehentaiToken && !/^(toon|wolf)-/.test(b.id)
 async function trashBooks(list: Book[]) {
   const ok = list.filter(b => isLibraryBook(b))
-  if (!ok.length) return
-  if (await sendToTrash(ok.map(b => ({ site: 'library' as const, book: b.id })), ok.length === 1 ? `「${ok[0]!.title}」` : `작품 ${ok.length}개`, bookSource(ok[0]!) === 'ehentai' ? 'ehentai' : 'hitomi')) {
+  if (ok.length) await trashIds(ok.map(b => b.id), ok.length === 1 ? `「${ok[0]!.title}」` : `작품 ${ok.length}개`, bookSource(ok[0]!) === 'ehentai' ? 'ehentai' : 'hitomi')
+}
+async function trashIds(ids: string[], label: string, site: 'hitomi' | 'ehentai') {
+  ids = ids.filter(id => !/^(toon|wolf)-series:/.test(id))
+  if (!ids.length) return
+  if (await sendToTrash(ids.map(id => ({ site: 'library' as const, book: id })), label, site)) {
     libSelecting.value = false; libPicked.value = new Set()
     if (screen.value.local || screen.value.reader) navigate({ tab: tab.value })
     void refresh()
   }
 }
 function toggleLib(id: string) { const s = new Set(libPicked.value); if (!s.delete(id)) s.add(id); libPicked.value = s }
-const { shown: shownBooks, more: moreBooks, sentinel: bookSentinel } = useIncremental(() => visible.value, () => [filter.value, librarySource.value, readingFilter.value, sort.value, sortDirection.value, libraryLayout.value])
 watch(libraryLayout, () => scrollToControls('.library-filters'))
 // Language and pages; the detail also lists file formats.
 function libraryInfo(book: Book, withFormats: boolean) {
@@ -269,78 +257,66 @@ function entryOf(book: Book): GalleryEntry {
   return e
 }
 const facetOn = computed(() => librarySource.value === 'hitomi' || librarySource.value === 'ehentai')
-const facetList = computed(() => libraryBooks.value.filter(book => !/^(toon|wolf)-series:/.test(book.id) && librarySource.value === bookSource(book)).map(entryOf))
 const facetActive = computed(() => (Object.values(libFacet.value) as string[][]).reduce((n, v) => n + v.length, 0))
-const facetOk = (book: Book) => !facetOn.value || !facetActive.value || (Object.entries(libFacet.value) as [keyof Filters, string[]][]).every(([k, vs]) => vs.every(v => entryOf(book)[k].includes(v)))
-const visible = computed(() => {
-  const items = libraryBooks.value.filter(book =>
-    facetOk(book) &&
-    librarySource.value === bookSource(book)
-    && searchText(book).includes(filter.value.toLowerCase())
-    && (readingFilter.value === 'all' || readState(book.id, book.pages) === readingFilter.value))
-  const direction = sortDirection.value === 'asc' ? 1 : -1
-  return items.sort((a, b) => {
-    const titleOrder = a.title.localeCompare(b.title)
-    let order = titleOrder
-    switch (sort.value) {
-      case 'download':
-        order = (a.download_sort_at ?? 0) - (b.download_sort_at ?? 0)
-        break
-      case 'recent':
-        order = (record(a.id)?.updated_at ?? 0) - (record(b.id)?.updated_at ?? 0)
-        break
-      case 'artist':
-        order = (a.metadata?.artists?.[0] ?? '').localeCompare(b.metadata?.artists?.[0] ?? '')
-        break
-    }
-    return direction * order || titleOrder || a.id.localeCompare(b.id)
-  })
-})
+// 서버가 거르고 정렬해서 한 쪽만 줌(/api/library/page). 검색어·읽기 상태·정렬·필터는 [검색]으로, 출처 탭·쪽은 바로
+type LibRes = { total: number; page: number; pages: number; all: number; items: Book[]; facets: Record<keyof Filters, [string, number][]>; ids?: string[] }
+const libRes = ref<LibRes | null>(null)
+const libPage = ref(1), libSize = 48
+type LibApplied = { q: string; read: string; sort: string; dir: string; facet: Filters }
+const libDraft = (): LibApplied => ({ q: filter.value.trim(), read: readingFilter.value, sort: sort.value, dir: sortDirection.value, facet: JSON.parse(JSON.stringify(libFacet.value)) })
+const libApplied = ref<LibApplied>(libDraft())
+const libDirty = computed(() => JSON.stringify(libDraft()) !== JSON.stringify(libApplied.value))
+const libParams = (extra: Record<string, string> = {}) => { const a = libApplied.value; return new URLSearchParams({ source: librarySource.value, q: a.q, read: a.read, sort: a.sort, dir: a.dir, facet: JSON.stringify(a.facet), page: String(libPage.value), size: String(libSize), ...extra }) }
+async function libGet(extra: Record<string, string> = {}): Promise<LibRes> { const r = await fetch('/api/library/page?' + libParams(extra)); if (!r.ok) throw new Error(await r.text()); return r.json() }
+const LIB_CACHE = 'library-page-cache'
+let libSeq = 0
+async function loadLibPage() {
+  if (!['hitomi', 'ehentai', 'toon'].includes(librarySource.value)) return
+  const my = ++libSeq
+  try {
+    const d = await libGet(); if (my !== libSeq) return
+    libRes.value = d; libPage.value = d.page
+    try { localStorage.setItem(LIB_CACHE, JSON.stringify({ applied: libApplied.value, source: librarySource.value, page: libPage.value, res: d })) } catch { /* 못 함 */ }
+  } catch (e) { if (my === libSeq) error.value = `라이브러리를 불러오지 못했습니다: ${String(e)}` }
+}
+function restoreLib() {
+  try {
+    const c = JSON.parse(localStorage.getItem(LIB_CACHE) || 'null'); if (!c?.res || c.source !== librarySource.value) return false
+    libApplied.value = c.applied; filter.value = c.applied.q; readingFilter.value = c.applied.read; sort.value = c.applied.sort; sortDirection.value = c.applied.dir; libFacet.value = c.applied.facet
+    libPage.value = c.page; libRes.value = c.res; return true
+  } catch { return false }
+}
+function libApply() { libApplied.value = libDraft(); libPage.value = 1; libPicked.value = new Set(); void loadLibPage() }
+function libGo(p: number) { libPage.value = p; void loadLibPage(); scrollToControls('.library-filters') }
+watch(librarySource, () => { libPage.value = 1; libRes.value = null; void loadLibPage() })
+const visible = computed(() => libRes.value?.items ?? [])
+restoreLib()
+async function libPickAll() { libPicked.value = new Set((await libGet({ ids: 'true', page: '1', size: '1' })).ids || []) }
 async function mark(book: Book, complete: boolean) { try { await markReading(book.id,complete) } catch(e) { error.value = String(e) } }
 
 const imageUrl = (book: Book, index: number) => `/api/library/${encodeURIComponent(book.id)}/pages/${index}`
 // Downloaded works open and show covers from the library instead of the upstream site.
-const localBookByKey = computed(() => {
-  const local = new Map<string, Book>()
-  for (const book of books.value) {
-    if (book.readable === false) continue
-    const metadata = book.metadata
-    if (isComic(book) && metadata?.toon_episode) local.set(`${metadata.source}:${metadata.toon_episode}`, book)
-    else if (metadata?.ehentai_id) local.set(`ehentai:${metadata.ehentai_id}`, book)
-    else if (metadata?.id) local.set(`hitomi:${metadata.id}`, book)
-  }
-  return local
-})
+// 받은 작품 열기·표지는 열쇠로 서버에 물음
+async function findLocal(key: string): Promise<Book | null> { try { const r = await fetch('/api/library/find?key=' + encodeURIComponent(key)); return r.ok ? await r.json() : null } catch { return null } }
 function openLocal(key: string) {
-  const book = localBookByKey.value.get(key)
-  if (book) open(book)
-  return !!book
+  if (!ownedKeys.value.has(key)) return false
+  void findLocal(key).then(book => { if (book) open(book) })
+  return true
 }
-const localDownloadCovers = computed(() => {
-  const covers = new Map<string, string>()
-  for (const book of books.value) {
-    if (book.readable === false) continue
-    const metadata = book.metadata
-    if (isComic(book) && metadata?.toon_episode) covers.set(`${metadata.source}:${metadata.toon_episode}`, imageUrl(book, 0))
-    else if (metadata?.ehentai_id) covers.set(`ehentai:${metadata.ehentai_id}`, imageUrl(book, 0))
-    else if (metadata?.id) covers.set(`hitomi:${metadata.id}`, imageUrl(book, 0))
-  }
-  return covers
-})
+const localDownloadCovers = computed(() => new Map([...ownedKeys.value].map(k => [k, `/api/library/key-cover?key=${encodeURIComponent(k)}`])))
 let libraryRequest = 0
 async function refresh(scan?: boolean) {
   const request = ++libraryRequest
   busy.value = true; error.value = ''
   try {
     async function load(): Promise<Book[]> {
-      const response = scan === undefined ? await fetch('/api/library') : await fetch(`/api/library/scan?incremental=${scan}`, { method: 'POST' })
+      if (scan === undefined) return []
+      const response = await fetch(`/api/library/scan?incremental=${scan}`, { method: 'POST' })
       if (!response.ok) throw new Error(await response.text())
       return response.json()
     }
-    const next = scan === undefined ? await load() : await trackLibraryTask(
-      scan ? '새 파일·변경 스캔' : '전체 스캔', load, books => books.length,
-    )
-    if (request === libraryRequest) { books.value = next; await Promise.all([refreshReading(), loadOwned()]) }
+    if (scan !== undefined) await trackLibraryTask(scan ? '새 파일·변경 스캔' : '전체 스캔', load, books => books.length)
+    if (request === libraryRequest) await Promise.all([refreshReading(), loadOwned(), loadKeys(), loadLibPage()])
   } catch(e) { if (request === libraryRequest) error.value = `라이브러리를 불러오지 못했습니다: ${String(e)}` }
   finally { if (request === libraryRequest) busy.value = false }
 }
@@ -365,7 +341,7 @@ async function openToon(info: ToonSeriesInfo | ToonBook, episode: ToonEpisode | 
   try {
     const base: ToonBook = 'series' in info ? info : { site: info.site ?? 'toon', series: info.id, seriesTitle: info.title, episodes: info.episodes.map(({ id, title }) => ({ id, title })) }
     const site = base.site ?? 'toon'
-    const local = localBookByKey.value.get(`${site}:${episode.id}`)
+    const local = ownedKeys.value.has(`${site}:${episode.id}`) ? await findLocal(`${site}:${episode.id}`) : null
     let book: Book
     if (local) book = { ...local, toon: { ...base, local: true } }
     else {
@@ -493,7 +469,7 @@ onUnmounted(() => {
         <RemoteSearch v-show="tab === 'search'" :downloaded-ids="downloadedIds" :detail-item="remoteDetail" :reader-detail="screen.readerDetail" @detail="showRemoteDetail" @close-detail="goBack" @library-changed="refresh()" :local-covers="localDownloadCovers" @read="item => openLocal(`hitomi:${item.id}`) || (owned.hitomi.includes(item.id) && openLocal(`ehentai:${item.id}`)) || open({ id: String(item.id), title: item.title, pages: item.pages, remote: true })" />
       </Transition>
       <Transition name="tab-fade">
-        <ReadingHistory @reading="value => { redditReading = value; emit('reading', value) }" class="reading-history-view" v-if="tab === 'history'" :books="books" @read="open" @local-detail="showDetail" @remote-detail="showRemoteDetail" @ehentai-read="openEhentai" @ehentai-detail="showEhentaiDetail" @toon-read="openToonHistory" @toon-detail="showToonDetail" />
+        <ReadingHistory @reading="value => { redditReading = value; emit('reading', value) }" class="reading-history-view" v-if="tab === 'history'" :books="readBooks" @read="open" @local-detail="showDetail" @remote-detail="showRemoteDetail" @ehentai-read="openEhentai" @ehentai-detail="showEhentaiDetail" @toon-read="openToonHistory" @toon-detail="showToonDetail" />
       </Transition>
       <Transition name="tab-fade">
         <EhentaiSearch v-show="tab === 'ehentai'" :detail-item="ehentaiDetail" :reader-detail="screen.readerDetail" :downloaded-ids="downloadedEhentaiIds" @detail="showEhentaiDetail" @close-detail="goBack" :local-covers="localDownloadCovers" :open-local="(id: number) => openLocal(`ehentai:${id}`) || (owned.hitomi.includes(id) && openLocal(`hitomi:${id}`))" @read="openEhentai" @library-changed="refresh()" />
@@ -501,7 +477,7 @@ onUnmounted(() => {
       <Transition name="tab-fade">
         <div v-show="tab === 'toon'">
           <EqualTabs class="comic-tabs" label="만화 사이트" :model-value="comicSite" :items="[{ label: '일일툰', value: 'toon' }, { label: '늑대툰', value: 'wolf' }]" @update:model-value="value => { if (value === 'toon' || value === 'wolf') comicSite = value }" />
-          <ToonSearch v-for="site in (['toon', 'wolf'] as const)" v-show="comicSite === site" :key="site" :site="site" :detail-item="toonDetail" :reader-detail="screen.readerDetail" :local-series="toonLocalSeries[site]" @detail="showToonDetail" @close-detail="goBack" @read="openToon" @library-changed="refresh()" />
+          <ToonSearch v-for="site in (['toon', 'wolf'] as const)" v-show="comicSite === site" :key="site" :site="site" :detail-item="toonDetail" :reader-detail="screen.readerDetail" :owned-keys="ownedKeys" @detail="showToonDetail" @close-detail="goBack" @read="openToon" @library-changed="refresh()" />
           <p v-if="toonError" role="alert">{{ toonError }}</p>
         </div>
       </Transition>
@@ -521,15 +497,15 @@ onUnmounted(() => {
       <!-- 스캔은 Hitomi·E-Hentai 탭에서만(같은 스캔이 두 폴더를 함께 읽음, docs/library-scan-buttons-plan.md) -->
       <div v-if="librarySource === 'hitomi' || librarySource === 'ehentai'" class="work-tabs library-scan"><UButton variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="refresh(false)" :disabled="busy">전체 스캔</UButton><UButton variant="soft" color="neutral" icon="i-lucide-folder-sync" @click="refresh(true)" :disabled="busy">새 파일·변경 스캔</UButton></div>
       <template v-if="librarySource !== 'reddit' && librarySource !== 'fc2'">
-      <label>라이브러리 검색<UInput v-model="filter" type="search" placeholder="제목·ID·작가·태그로 찾기"><template v-if="filter" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="filter = ''" /></template></UInput>
+      <label>라이브러리 검색<UInput v-model="filter" type="search" placeholder="제목·ID·작가·태그로 찾기" @keydown.enter="libApply"><template v-if="filter" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="filter = ''" /></template></UInput><UButton class="mt-1" :variant="libDirty ? 'solid' : 'soft'" icon="i-lucide-search" @click="libApply">검색</UButton>
 </label>
       <div class="library-filters"><label>읽기 상태<AppSelect v-model="readingFilter" label="읽기 상태" :options="[{'value': 'all', 'label': '전체'}, {'value': 'unread', 'label': '안 읽음'}, {'value': 'reading', 'label': '읽는 중'}, {'value': 'read', 'label': '읽음'}]" /></label><label>정렬<SortSelect v-model="sort" v-model:direction="sortDirection" label="정렬" :options="[{ value: 'title', label: '제목순' }, { value: 'recent', label: '읽은 날짜', desc: true }, { value: 'artist', label: '작가순' }, { value: 'download', label: '받은 날짜', desc: true }]" /></label><div class="library-view-row"><UButton size="sm" color="neutral" :variant="libSelecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="libSelecting = !libSelecting; libPicked = new Set()">{{ libSelecting ? `${libPicked.size}개 선택` : '선택' }}</UButton><TrashModeSwitch v-if="librarySource === 'hitomi' || librarySource === 'ehentai'" :site="librarySource" /><ViewToggle class="library-view-toggle" v-model="libraryLayout" label="라이브러리 보기 방식" /></div></div>
-      <FilterFold v-if="facetOn" class="library-facet" storage-key="library-facet-open" label="작가·태그 필터" :active="facetActive"><GalleryFacetBar v-model="libFacet" :list="facetList" storage-key="library-facet" /></FilterFold>
-      <div v-if="libSelecting" class="library-select-bar"><UButton size="sm" variant="soft" color="neutral" @click="libPicked = new Set(visible.map(b => b.id))">전체 선택 ({{ visible.length }})</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!libPicked.size" @click="libPicked = new Set()">해제</UButton><UButton size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" class="ms-auto" :disabled="!libPicked.size" @click="trashBooks(books.filter(b => libPicked.has(b.id)))">휴지통으로 ({{ libPicked.size }})</UButton></div>
+      <FilterFold v-if="facetOn" class="library-facet" storage-key="library-facet-open" label="작가·태그 필터" :active="facetActive"><GalleryFacetBar v-model="libFacet" :counts="libRes?.facets" storage-key="library-facet" /></FilterFold>
+      <div v-if="libSelecting" class="library-select-bar"><UButton size="sm" variant="soft" color="neutral" @click="libPickAll">전체 선택 ({{ libRes?.total ?? 0 }})</UButton><UButton size="sm" variant="soft" color="neutral" :disabled="!libPicked.size" @click="libPicked = new Set()">해제</UButton><UButton size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" class="ms-auto" :disabled="!libPicked.size" @click="trashIds([...libPicked], `작품 ${libPicked.size}개`, librarySource === 'ehentai' ? 'ehentai' : 'hitomi')">휴지통으로 ({{ libPicked.size }})</UButton></div>
       <p v-if="error || historyError" role="alert">{{ error || historyError }}</p>
       <section class="results library-results" :class="{ 'results-list': libraryLayout === 'list' }">
-        <template v-for="book in shownBooks" :key="book.id">
-        <GalleryCard v-if="/^(toon|wolf)-series:/.test(book.id)" :layout="libraryLayout" :title="book.title" :cover="toonLocalSeries[book.metadata!.source as ComicSite].get(book.metadata!.toon_series!)?.episodes[0] ? imageUrl(toonLocalSeries[book.metadata!.source as ComicSite].get(book.metadata!.toon_series!)!.episodes[0].book, 0) : ''" :id="book.metadata?.toon_series" :info="`${book.metadata?.source === 'wolf' ? '늑대툰' : '일일툰'} · 받은 회차 ${book.pages}개`" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" @detail="libSelecting ? toggleLib(book.id) : showToonDetail({ id: book.metadata!.toon_series!, title: book.title, thumb: null, date: null, site: book.metadata!.source as ComicSite })" :selectable="libSelecting" :selected="libPicked.has(book.id)">
+        <template v-for="book in visible" :key="book.id">
+        <GalleryCard v-if="/^(toon|wolf)-series:/.test(book.id)" :layout="libraryLayout" :title="book.title" :cover="(book.metadata as any)?.cover || ''" :id="book.metadata?.toon_series" :info="`${book.metadata?.source === 'wolf' ? '늑대툰' : '일일툰'} · 받은 회차 ${book.pages}개`" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" @detail="libSelecting ? toggleLib(book.id) : showToonDetail({ id: book.metadata!.toon_series!, title: book.title, thumb: null, date: null, site: book.metadata!.source as ComicSite })" :selectable="libSelecting" :selected="libPicked.has(book.id)">
           <UButton class="read-button" @click="showToonDetail({ id: book.metadata!.toon_series!, title: book.title, thumb: null, date: null, site: book.metadata!.source as ComicSite })">회차 보기</UButton>
         </GalleryCard>
         <GalleryCard v-else :layout="libraryLayout" :title="book.title" :cover="book.readable !== false ? imageUrl(book, 0) : ''" :placeholder="book.readable === false ? book.formats?.join(' / ').toUpperCase() : ''" :id="book.metadata?.id || book.metadata?.ehentai_id" :info="libraryInfo(book, false)" :kind="book.metadata?.type" :badge="readBadge(book.id,book.pages)" :artists="book.metadata?.artists" :groups="book.metadata?.groups" :tags="book.metadata?.tags" :date="downloadDate(book) ? `받은 날짜 ${downloadDate(book)}` : ''" :fav="anyFav(entryOf(book))" @detail="libSelecting ? toggleLib(book.id) : showDetail(book)" :selectable="libSelecting" :selected="libPicked.has(book.id)">
@@ -538,9 +514,9 @@ onUnmounted(() => {
         </GalleryCard>
         </template>
       </section>
-      <div v-if="moreBooks" ref="bookSentinel" class="load-more" aria-hidden="true" />
-      <section v-if="!busy && !error && !books.length" class="empty"><h2>아직 작품이 없습니다</h2><p>서버의 <code>라이브러리/작품명/</code> 폴더에 JPG, PNG, WebP 또는 GIF 이미지를 넣고 전체 스캔을 실행하세요.</p><p>이 경로는 서버 PC 기준입니다. 파일명 순서로 표시됩니다.</p></section>
-      <p v-else-if="!busy && !error && !visible.length" class="empty">선택한 조건에 맞는 작품이 없습니다.</p>
+      <div v-if="(libRes?.pages ?? 1) > 1" class="flex justify-center mt-4"><UPagination :page="libPage" :items-per-page="libSize" :total="libRes?.total ?? 0" :sibling-count="1" show-edges @update:page="libGo" /></div>
+      <section v-if="!busy && !error && libRes && !libRes.all" class="empty"><h2>아직 작품이 없습니다</h2><p>서버의 <code>라이브러리/작품명/</code> 폴더에 JPG, PNG, WebP 또는 GIF 이미지를 넣고 전체 스캔을 실행하세요.</p><p>이 경로는 서버 PC 기준입니다. 파일명 순서로 표시됩니다.</p></section>
+      <p v-else-if="!busy && !error && libRes && !visible.length" class="empty">선택한 조건에 맞는 작품이 없습니다.</p>
       </template>
       <Fc2Library v-if="tab === 'library' && librarySource === 'fc2'" />
       <RedditPane v-if="tab === 'library' && librarySource === 'reddit'" saved-only :search-text="filter" @stored-count="redditStoredCount = $event" @reading="value => { redditReading = value; emit('reading', value) }" />

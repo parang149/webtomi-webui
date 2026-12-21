@@ -93,7 +93,7 @@ export function codeFields(title: string, manual: string, url = '', keep = '') {
 }
 
 type Stat = { count?: number; last?: string; savepath?: string; slot?: string; torrents?: string[] } | undefined
-type DetailItem = { files?: { count: number; size: number; paths?: string[] } | null; fc2?: Fc2Info | null; url: string; urls?: string[]; code?: string | null; status: string; deletedAt: number | null; tags?: string[]; note?: string
+type DetailItem = { njavUrl?: string | null; files?: { count: number; size: number; paths?: string[] } | null; fc2?: Fc2Info | null; url: string; urls?: string[]; code?: string | null; status: string; deletedAt: number | null; tags?: string[]; note?: string
   createdAt?: number; completedAt?: number | null; lastViewedAt?: number | null; supjav?: { date?: string | null }; nyaa?: Record<string, Stat> | null; meta?: MetaInfo | null }
 const when = (v?: number | string | null) => (v ? new Date(v).toLocaleString() : '')
 const stat = (s: Stat) => (s?.count ? `${s.count}회 · 마지막 ${when(s.last)}` : '')
@@ -128,13 +128,13 @@ function fc2Rows(f?: Fc2Info | null): [string, string][] {
 export const fmtDuration = (v?: string | null) => { const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$/i.exec(String(v || '').trim()); if (!m || !(m[1] || m[2] || m[3])) return v || ''; const h = +(m[1] || 0), mi = +(m[2] || 0), s = +(m[3] || 0), p = (n: number) => String(n).padStart(2, '0'); return h ? `${h}:${p(mi)}:${p(s)}` : `${mi}:${p(s)}` }
 // 상세 링크 글자(긴 주소 대신)
 export const linkText = (k: string, u: string, i: number, n: number) => k === '다른 주소' ? (() => { try { return new URL(u).hostname } catch { return u.slice(0, 30) } })() : n > 1 ? `열기 ${i + 1}` : '새 탭에서 열기'
-export const LINK_ROWS = ['supjav 주소', 'FC2HUB 주소', '다른 주소', 'nyaa 주소', 'FC2DB 주소', 'FC2 주소']
+export const LINK_ROWS = ['supjav 주소', 'nJAV 주소', 'FC2HUB 주소', '다른 주소', 'nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 const gb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`
 export function detailRows(i: DetailItem): [string, string][] {
-  const st = i.deletedAt !== null ? '휴지통' : ({ unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>)[i.status] || i.status
+  const st = i.deletedAt !== null ? '휴지통' : ({ unread: '미확인', reviewing: '보류', done: '완료' } as Record<string, string>)[i.status] || i.status
   const n = i.nyaa || {}
   const rows: [string, string][] = [
-    ['품번', i.code || ''], ['상태', st], ['supjav 주소', [...new Set([i.url, ...(i.urls || [])])].filter(u => typeof u === 'string' && u.startsWith('https://supjav.com/')).join('\n')], ['다른 주소', (i.urls || []).filter(u => u !== i.url).join('\n')],
+    ['품번', i.code || ''], ['상태', st], ['supjav 주소', [...new Set([i.url, ...(i.urls || [])])].filter(u => typeof u === 'string' && u.startsWith('https://supjav.com/')).join('\n')], ['nJAV 주소', i.njavUrl || ''], ['다른 주소', (i.urls || []).filter(u => u !== i.url).join('\n')],
     ['태그', (i.tags || []).join(', ')], ['메모', i.note || ''],
     ['수집 날짜', when(i.createdAt)], ['포스트 날짜', i.supjav?.date || ''], ['완료 날짜', when(i.completedAt)],
     ['마지막 확인', when(i.lastViewedAt)], ['휴지통 날짜', when(i.deletedAt)],

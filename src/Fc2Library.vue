@@ -3,26 +3,31 @@ import JobProgress, { type JobState } from './JobProgress.vue'
 import SortSelect from './SortSelect.vue'
 // 라이브러리 › FC2 (docs/fc2-files-plan.md): 스캔한 영상 파일을 품번별로. 재생은 다음 단계.
 import { onLive } from './live'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { sendToTrash } from './trash-client'
 import TrashModeSwitch from './TrashModeSwitch.vue'
 import ViewToggle from './ViewToggle.vue'
 import FilterFold from './FilterFold.vue'
-import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
+import { MIN_RATINGS, loadMin } from './rating-filter'
+import { workThumb } from './code'
 import ActorDetail from './ActorDetail.vue'
 import Fc2Detail from './Fc2Detail.vue'
-import { buildGroups, copyText, fetchLib, refetchOne, shownTitle, type File, type Group, type Info, type LibData } from './fc2-groups'
+import { copyText, fetchLib, refetchOne, shownTitle, type File, type Group, type Info, type LibData } from './fc2-groups'
 import { fc2DbMode } from './fc2-db-mode'
 import { actorById, loadActors } from './actors'
-import FacetBar, { emptyFacet, facetOf, facetOk, favHit, type Facet, type Favorite } from './FacetBar.vue'
+import FacetBar, { emptyFacet, facetOf, favHit, type Facet, type Favorite } from './FacetBar.vue'
 
 const CODEC: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1' }
 // 세로 4K 등 높이 2304 넘는 H.264는 iPhone이 제대로 못 풂(2026-12 확인, HEVC로 바꾸면 됨)
 const iphoneBad = (f: File) => f.vcodec === 'h264' && (f.height ?? 0) > 2304
 const fmt = (f: File) => [f.ext?.toUpperCase(), f.vcodec ? CODEC[f.vcodec] || f.vcodec.toUpperCase() : '', f.width ? `${f.width}×${f.height}` : '', f.fps ? `${+f.fps.toFixed(2)}fps` : '', f.duration ? `${Math.round(f.duration / 60)}분` : ''].filter(Boolean).join(' · ')
 
-const files = ref<File[]>([])
-const info = ref<Record<string, Info>>({})
+type PageRes = { total: number; page: number; pages: number; all: number; fileCount: number; items: any[]; kinds: Record<string, number>; sites: [string, number][]; roots: string[]; owned: number
+  ratingCounts: Record<string, number>; favorites: Favorite[]; facets: Record<keyof Facet, [string, number][]>; ids?: { key: string; code: string | null; site: string | null; files: number[] }[] }
+const res = ref<PageRes | null>(null)
+const toGroup = (x: any): Group => ({ ...x, files: x.files || [], thumb: workThumb(x.key), text: '' })
+const groups = computed<Group[]>(() => (res.value?.items || []).map(toGroup))
+const info = computed<Record<string, Info>>(() => Object.fromEntries(groups.value.map(g => [g.key, g.info!]).filter(([, i]) => i)))
 // 편집 자동완성: 편집 창을 열 때만 계산
 const editItems = computed(() => Object.values(info.value).map(x => (x as any).item).filter(Boolean))
 const watch_ = ref<Record<string, { count: number; last: number }>>({})
@@ -43,7 +48,6 @@ const pageSize = ref([24, 48, 96].includes(Number(localStorage.getItem('fc2-page
 const PAGE_SIZES = [24, 48, 96].map(n => ({ label: `${n}개씩`, value: n }))
 const saved = (() => { try { return JSON.parse(localStorage.getItem(PKEY) || '{}') } catch { return {} } })()
 const page = ref<number>(Number(saved.page) || 1)
-let pageSig: string = saved.sig || ''
 const listTop = ref<HTMLElement>()
 const detail = ref<Group>()
 const shown = shownTitle
@@ -84,7 +88,7 @@ async function trashGroups(list: Group[]) {
   const files = list.flatMap(g => g.files)
   if (!files.length) return
   const what = list.length === 1 ? `「${shown(list[0]!)}」 파일 ${files.length}개` : `작품 ${list.length}개 (파일 ${files.length}개)`
-  if (await sendToTrash(files.map(f => ({ site: 'fc2' as const, file: f.id })), what, 'fc2')) { selecting.value = false; picked.value = new Set(); void load(true) }
+  if (await sendToTrash(files.map(f => ({ site: 'fc2' as const, file: f.id })), what, 'fc2')) { selecting.value = false; clearPick(); void load(true) }
 }
 const onTrashChanged = () => { void load(true) }
 onMounted(() => window.addEventListener('hitomi-trash-changed', onTrashChanged))
@@ -95,15 +99,18 @@ const actorId = ref<number | null>(null)
 // 배우 상세 작품 칸: 이 화면 작품 + 다른 쪽(라이브러리 ↔ DB 폴더) 작품 합침. 다른 쪽 작품은 받아 둔 목록으로 상세창을 바로 엶
 const otherLib = ref<LibData | null>(null); let otherLoaded = false
 watch(actorId, id => { if (id == null || otherLoaded || !(props.dbOnly || fc2DbMode.value)) return; otherLoaded = true; void fetchLib(!props.dbOnly).then(d => { otherLib.value = d }) })
+// 이 화면 쪽 작품: 배우 상세를 처음 열 때 전체를 한 번 받음
+const ownLib = ref<LibData | null>(null); let ownLoaded = false
+watch(actorId, id => { if (id == null || ownLoaded) return; ownLoaded = true; void fetchLib(!!props.dbOnly).then(d => { ownLib.value = d }) })
 const actorWorks = computed(() => {
   const a = actorId.value == null ? undefined : actorById.value.get(actorId.value); if (!a) return []
   const has = (g: Group) => fcOf(g).actors.includes(a.name)
-  const own = groups.value.filter(has).map(g => ({ key: g.key, code: g.code, title: shown(g), thumb: g.thumb ? bust(g.thumb) : null, db: !!props.dbOnly }))
+  const own = (ownLib.value?.groups || []).filter(has).map(g => ({ key: g.key, code: g.code, title: shown(g), thumb: g.thumb ? bust(g.thumb) : null, db: !!props.dbOnly }))
   const have = new Set(own.map(w => w.key))
   const other = (otherLib.value?.groups || []).filter(g => has(g) && !have.has(g.key)).map(g => ({ key: g.key, code: g.code, title: shown(g), thumb: g.thumb || null, db: !props.dbOnly }))
   return props.dbOnly ? [...other, ...own] : [...own, ...other]
 })
-function actorOpen(key: string, db?: boolean) { actorId.value = null; const g = (!!db !== !!props.dbOnly ? otherLib.value?.groups : groups.value)?.find(x => x.key === key); if (g) detail.value = g }
+function actorOpen(key: string, db?: boolean) { actorId.value = null; const g = (!!db !== !!props.dbOnly ? otherLib.value?.groups : ownLib.value?.groups)?.find(x => x.key === key); if (g) detail.value = g }
 function addFacet(key: keyof Facet, name: string) { detail.value = undefined; if (!facet.value[key].includes(name)) facet.value = { ...facet.value, [key]: [...facet.value[key], name] } }
 
 const size = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`
@@ -128,19 +135,28 @@ const bust = (u: string) => {
   return `${u}${u.includes('?') ? '&' : '?'}v=${loadN.value}${tver.value[k] ? `&t=${tver.value[k]}` : ''}`
 }
 // quiet: DB가 바뀌어 자동으로 다시 읽을 때(로딩 표시·썸네일 다시 받기 없음)
+let seq = 0
+function applyRes(d: PageRes) {
+  res.value = d; page.value = d.page
+  const ws: Record<string, { count: number; last: number }> = {}, hs = new Set(hasThumb.value)
+  for (const x of d.items) { if (x.watch) ws[x.key] = x.watch; if (x.hasThumb) hs.add(x.key) }
+  watch_.value = { ...watch_.value, ...ws }; hasThumb.value = hs; favs.value = d.favorites || []
+  markChanged(info.value)
+  if (detail.value) { const n = groups.value.find(g => g.key === detail.value!.key); if (n) detail.value = n }
+}
 async function load(quiet = false) {
   if (!quiet) { loadN.value++; loading.value = true; error.value = '' }
+  const my = ++seq
   try {
-    const r = await fetch(`/api/fc2/library${dq}`)
-    if (!r.ok) throw new Error('불러오지 못했습니다.')
-    const d = await r.json()
+    const d = await getPage()
+    if (my !== seq) return
     void loadActors(true)
-    libRev = typeof d.rev === 'number' ? d.rev : null; hasThumb.value = new Set(d.thumbs || [])
-    markChanged(d.info); files.value = d.files; info.value = d.info; watch_.value = d.watch || {}; favs.value = d.favorites || []
+    applyRes(d); saveCache()
   } catch (e) { if (!quiet) error.value = e instanceof Error ? e.message : '불러오지 못했습니다.' }
   finally { if (!quiet) loading.value = false }
 }
-onMounted(() => load())
+onMounted(() => { if (!restore()) void load() })
+onUnmounted(() => { if (res.value) saveCache() })
 // 영상 장면 썸네일: 서버가 뒤에서 만드는 중이면(202) 빈칸으로 두고, 끝나면 그 카드만 다시 받음
 const thumbBad = ref(new Set<string>())
 const frames = ref<{ running: { file: string; pct: number; sec: number } | null; waiting: number; queued: number } | null>(null)
@@ -160,20 +176,7 @@ onUnmounted(() => window.clearTimeout(thumbTimer))
 // 보관함 DB가 바뀌면(작품 정보 가져오기·재수집·확장 받기·편집) 목록 자동 갱신, 연달아 오면 2.5초에 한 번
 let liveTimer = 0, liveAt = 0
 // 바뀐 작품만 다시 받음(순번 libRev 뒤에 바뀐 품번). 순번을 모르면 전체
-let libRev: number | null = null
-async function loadChanges() {
-  if (libRev == null) return load(true)
-  const r = await fetch(`/api/fc2/library${dq ? dq + '&' : '?'}after=${libRev}`)
-  if (!r.ok) return
-  const d = await r.json()
-  libRev = d.rev
-  if (!d.keys?.length) return
-  for (const k of (d.thumbs || []) as string[]) hasThumb.value.add(k)
-  const next = { ...info.value }
-  for (const k of d.keys as string[]) { if (d.info?.[k]) next[k] = d.info[k]; else delete next[k] }
-  markChanged(next); info.value = next
-  void loadActors(true)
-}
+async function loadChanges() { await load(true) }
 function liveReload() {
   if (liveTimer) return
   liveTimer = window.setTimeout(async () => { liveAt = Date.now(); try { await loadChanges() } catch { /* 다음 알림 때 */ } finally { liveTimer = 0 } }, Math.max(0, 2500 - (Date.now() - liveAt)))
@@ -197,7 +200,7 @@ onUnmounted(() => { for (const f of offs) f(); window.clearTimeout(liveTimer) })
 // 작품 정보(MetaTube) 가져오기: 한 번 누르면 시작, 다시 누르면 정지
 const metaJob = ref<JobState | null>(null)
 const metaShown = ref(false)
-function openCode(c: string) { const g = groups.value.find(x => x.code === c || x.key === c); if (g) detail.value = g }
+function openCode(c: string) { void openKey(c) }
 // 끝나면 결과 알림(가져올 것이 없으면 바로 끝나서 아무 변화가 없어 보였음)
 function metaDone() {
   const j = metaJob.value
@@ -230,7 +233,24 @@ type Batch = { id: string; site: string; done: number; total: number; ok: number
 const batch = ref<Batch | null>(null)
 // 선택: 품번 있는 작품(supjav·FC2HUB 받기는 그중 FC2 품번만, 작품 정보 재수집은 전부)
 const pickable = (g: Group) => !!g.code
-function togglePick(g: Group) { if (!pickable(g)) return; const s = new Set(picked.value); s.has(g.key) ? s.delete(g.key) : s.add(g.key); picked.value = s }
+// 고른 작품 정보(쪽을 넘겨도 남게)
+const pickInfo = new Map<string, { code: string | null; site: string | null; files: number[] }>()
+const remember = (g: { key: string; code: string | null; site: string | null; files: any[] }) => pickInfo.set(g.key, { code: g.code, site: g.site, files: g.files.map((f: any) => typeof f === 'number' ? f : f.id) })
+function clearPick() { picked.value = new Set(); pickInfo.clear() }
+function togglePick(g: Group) { if (!pickable(g)) return; remember(g); const s = new Set(picked.value); s.has(g.key) ? s.delete(g.key) : s.add(g.key); picked.value = s }
+function pickPage() { const s = new Set(picked.value); for (const g of pageItems.value.filter(pickable)) { remember(g); s.add(g.key) } picked.value = s }
+const pickBusy = ref(false)
+async function pickMatching() {
+  pickBusy.value = true
+  try { const d = await getPage({ ids: 'true', size: '1', page: '1' }); const ids = (d.ids || []).filter(x => x.code); for (const x of ids) remember(x); picked.value = new Set(ids.map(x => x.key)) }
+  catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
+  finally { pickBusy.value = false }
+}
+async function trashPicked() {
+  const files = [...picked.value].flatMap(k => pickInfo.get(k)?.files || [])
+  if (!files.length) return
+  if (await sendToTrash(files.map(id => ({ site: 'fc2' as const, file: id })), `작품 ${picked.value.size}개 (파일 ${files.length}개)`, 'fc2')) { selecting.value = false; clearPick(); void load(true) }
+}
 function openCard(g: Group) { if (selecting.value) togglePick(g); else detail.value = g }
 const batchSummary = (b: Batch) => `${SITE_NAME[b.site]}에서 받기 끝 · 받음 ${b.ok} · 없음 ${b.missing} · 실패 ${b.error}${b.message ? ` · ${b.message}` : ''}`
 let batchTimer = 0, seenBatch = localStorage.getItem('fc2-batch-seen') || ''
@@ -243,7 +263,7 @@ async function batchPoll() {
   else if (b && b.id !== seenBatch && b.id !== localStorage.getItem('fc2-batch-seen')) {
     seenBatch = b.id; localStorage.setItem('fc2-batch-seen', b.id)
     toast.add({ title: batchSummary(b), color: b.error || b.message ? 'warning' : 'success', duration: 6000 })
-    if (was) { selecting.value = false; picked.value = new Set(); void load() }
+    if (was) { selecting.value = false; clearPick(); void load() }
   }
 }
 async function batchStart(site: string, codes: string[]) {
@@ -254,18 +274,18 @@ async function batchStart(site: string, codes: string[]) {
   batch.value = d; void batchPoll()
 }
 function batchRun(site: string) {
-  const codes = visible.value.filter(g => picked.value.has(g.key) && g.site === 'fc2').map(g => g.code!)
+  const codes = [...picked.value].map(k => pickInfo.get(k)).filter(x => x?.site === 'fc2' && x.code).map(x => x!.code!)
   if (!codes.length) { toast.add({ title: 'FC2 품번 작품을 고르세요', color: 'warning' }); return }
   void batchStart(site, codes)
 }
 // 고른 작품 작품 정보 재수집(서버 작업, 진행은 '작품 정보 가져오기' 자리)
 async function refetchPicked() {
-  const keys = visible.value.filter(g => picked.value.has(g.key)).map(g => g.key)
+  const keys = [...picked.value]
   const r = await fetch('/api/meta/refetch-many', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keys }) }).catch(() => null)
   const d = await r?.json().catch(() => ({})) ?? {}
   if (!r?.ok) { toast.add({ title: d.error || '재수집을 시작하지 못했습니다', color: 'error' }); return }
   toast.add({ title: `작품 정보 재수집 시작 · ${keys.length}개 (화면을 닫아도 계속됩니다)`, duration: 2500 })
-  selecting.value = false; picked.value = new Set(); void metaPoll()
+  selecting.value = false; clearPick(); void metaPoll()
 }
 async function batchStop() { batch.value = await fetch('/api/vault-batch/stop', { method: 'POST' }).then(r => r.json()).catch(() => batch.value) }
 onMounted(batchPoll)
@@ -302,43 +322,25 @@ onMounted(scanPoll)
 onMounted(metaPoll)
 onUnmounted(() => { window.clearTimeout(metaTimer); window.clearTimeout(scanTimer) })
 
-const groups = computed<Group[]>(() => buildGroups(files.value, info.value, props.dbOnly))
-const ownership = computed(() => {
-  const n = groups.value.length
-  const owned = groups.value.filter(g => g.owned).length
-  return [{ value: 'all', label: '전체 ' + n }, { value: 'owned', label: '보유 ' + owned }, { value: 'missing', label: '미보유 ' + (n - owned) }]
-})
-const roots = computed(() => [{ value: 'all', label: '전체 폴더' }, ...[...new Set(files.value.map(f => f.root))].map(r => ({ value: r, label: r }))])
-const KIND_TEST: Record<string, (f: File) => boolean> = { h264: f => f.vcodec === 'h264', hevc: f => f.vcodec === 'hevc', av1: f => f.vcodec === 'av1', mp4: f => f.ext === 'mp4', mkv: f => f.ext === 'mkv', other: f => !/\.(mp4|mkv|m4v)$/i.test(f.path), iphone: iphoneBad, noprobe: f => !f.vcodec }
+// 서버가 거르고 정렬해서 한 쪽만 줌(docs/server-paging-plan.md, backend fc2_page.rs). 필터·검색어·정렬은 [검색]을 눌러야 적용, 쪽·개수는 바로.
+const ownership = computed(() => { const n = res.value?.all ?? 0, o = res.value?.owned ?? 0; return [{ value: 'all', label: '전체 ' + n }, { value: 'owned', label: '보유 ' + o }, { value: 'missing', label: '미보유 ' + (n - o) }] })
+const roots = computed(() => [{ value: 'all', label: '전체 폴더' }, ...(res.value?.roots || []).map(r => ({ value: r, label: r }))])
 const KIND_LABELS: [string, string][] = [['h264', 'H.264'], ['hevc', 'HEVC'], ['av1', 'AV1'], ['mp4', 'MP4'], ['mkv', 'MKV'], ['other', 'AVI·WMV 등'], ['iphone', 'iPhone 재생 주의'], ['noprobe', '코덱 정보 없음']]
-// DB 정보 없음: 품번 있고 가져온 정보(FC2=fc2, 그 밖=MetaTube)가 없거나 못 찾음, 또는 썸네일 없음
-// 편집에서 정한 'DB 정보 채워짐'(filled)이 있으면 그것대로
-const filledOf = (g: Group) => (g.site === 'fc2' ? g.info?.fc2 : g.info?.meta)?.filled
-// 목록을 다시 읽으면 열린 상세 창도 같은 품번의 새 정보로
-watch(() => groups.value, gs => { const d = detail.value; if (d) { const id = d.info?.item?.id; const n = gs.find(g => g.key === d.key) || (id ? gs.find(g => g.info?.item?.id === id) : undefined) || (d.files[0] ? gs.find(g => g.files.some(f => f.id === d.files[0].id)) : undefined); if (n && n !== d) detail.value = n } })
-const noDb = (g: Group) => !!g.code && (typeof filledOf(g) === 'boolean' ? !filledOf(g) : !g.thumb || (g.site === 'fc2' ? !g.info?.fc2 || !!g.info.fc2.hold : !g.info?.meta || !!g.info.meta.missing || !!g.info.meta.error))
-// FC2HUB에서 받음: 주소 기록 또는 정보 출처 javten
-const fromHub = (g: Group) => { const f = g.info?.fc2; return !!f && (!!f.javtenUrl || f.source === 'javten' || f.filledFrom === 'javten') }
-// paipancon에서 받음: 정보 출처·빈 칸 출처
-const ppHidden = (g: Group) => !!g.info?.fc2?.actorsHidden && !g.info.fc2.actors?.length
-const fromPp = (g: Group) => { const f = g.info?.fc2; return !!f && (f.source === 'paipancon' || !!f.filledFrom?.includes('paipancon')) }
-// 대표 썸네일이 서버에 저장 안 된 작품(카드 회색 빈칸)
+// 대표 썸네일이 서버에 저장된 작품(서버가 hasThumb로 줌)
 const hasThumb = ref(new Set<string>())
-const noThumb = (g: Group) => !hasThumb.value.has(g.key) || thumbBad.value.has(g.key)
-const counts = computed(() => ({ all: groups.value.length, nothumb: groups.value.filter(noThumb).length, fav: groups.value.filter(favOf).length, coded: groups.value.filter(g => g.code).length, nocode: groups.value.filter(g => !g.code).length, noinfo: groups.value.filter(noDb).length, fc2hub: groups.value.filter(fromHub).length, pp: groups.value.filter(fromPp).length, pphide: groups.value.filter(ppHidden).length, seen: groups.value.filter(g => watch_.value[g.key]).length, unseen: groups.value.filter(g => !watch_.value[g.key]).length,
-  ...Object.fromEntries(Object.entries(KIND_TEST).map(([k, t]) => [k, groups.value.filter(g => g.files.some(t)).length])) } as Record<string, number>))
+const kc = (k: string) => res.value?.kinds?.[k] ?? 0
 const kinds = computed(() => [
-  { value: 'all', label: '전체', n: counts.value.all }, { value: 'coded', label: '품번 있음', n: counts.value.coded },
-  { value: 'nocode', label: '품번 없음', n: counts.value.nocode }, { value: 'noinfo', label: 'DB 정보 없음', n: counts.value.noinfo }, { value: 'nothumb', label: '썸네일 없음', n: counts.value.nothumb },
-  { value: 'seen', label: '본 것', n: counts.value.seen }, { value: 'unseen', label: '안 본 것', n: counts.value.unseen },
-  ...KIND_LABELS.map(([value, label]) => ({ value, label, n: counts.value[value] })),
+  { value: 'all', label: '전체', n: kc('all') }, { value: 'coded', label: '품번 있음', n: kc('coded') },
+  { value: 'nocode', label: '품번 없음', n: kc('nocode') }, { value: 'noinfo', label: 'DB 정보 없음', n: kc('noinfo') }, { value: 'nothumb', label: '썸네일 없음', n: kc('nothumb') },
+  { value: 'seen', label: '본 것', n: kc('seen') }, { value: 'unseen', label: '안 본 것', n: kc('unseen') },
+  ...KIND_LABELS.map(([value, label]) => ({ value, label, n: kc(value) })),
 ].map(k => ({ value: k.value, label: k.label, suffix: k.n.toLocaleString() })))
 // 사이트(서버 site_of): 품번 표시·필터
 const SITE_LABEL: Record<string, string> = { fc2: 'FC2', '10musume': '10musume', '1pondo': '1pondo', pacopacomama: 'pacopacomama', caribbeancom: 'Caribbeancom', caribbeancompr: 'CaribbeancomPR', heyzo: 'HEYZO', heydouga: 'Heydouga', h4610: 'H4610', h0930: 'H0930', c0930: 'C0930', tokyohot: 'Tokyo-Hot', jav: '일반' }
 const codeLabel = (g: Group) => g.site === 'fc2' ? `FC2-PPV-${g.code}` : g.code || ''
 const site = ref(localStorage.getItem(FP + 'site') || 'all')
 watch([q, root, kind, site], ([a, b, c, d]) => { localStorage.setItem(FP + 'q', a); localStorage.setItem(rootKey, b); localStorage.setItem(FP + 'kind', c); localStorage.setItem(FP + 'site', d) })
-const sites = computed(() => [{ value: 'all', label: '전체 사이트' }, ...[...new Set(groups.value.map(g => g.site).filter(Boolean) as string[])].map(s => ({ value: s, label: `${SITE_LABEL[s] || s} ${groups.value.filter(g => g.site === s).length}` }))])
+const sites = computed(() => [{ value: 'all', label: '전체 사이트' }, ...(res.value?.sites || []).map(([s, c]) => ({ value: s, label: `${SITE_LABEL[s] || s} ${c}` }))])
 const cardTags = (g: Group) => fcOf(g).tags
 const fcOf = (g: Group) => facetOf(g.info?.fc2, g.info?.meta, g.site === 'fc2', g.info?.item?.tags)
 const SORTS = [{ value: 'mtime', label: '받은 날짜순', desc: true }, { value: 'date', label: '판매일순', desc: true }, { value: 'code', label: '품번순' }, { value: 'updated', label: '최근 수정순', desc: true }, { value: 'rating', label: '별점순', desc: true }, { value: 'watched', label: '본 횟수순', desc: true }, { value: 'last', label: '최근 본 순', desc: true }]
@@ -346,57 +348,78 @@ const sort = ref(SORTS.some(s => s.value === localStorage.getItem('fc2-sort')) ?
 const natural = (v: string) => SORTS.find(s => s.value === v)?.desc ? 'desc' : 'asc'
 const sortDir = ref<'asc' | 'desc'>((['asc', 'desc'].includes(localStorage.getItem('fc2-sort-dir') || '') ? localStorage.getItem('fc2-sort-dir') : natural(sort.value)) as 'asc' | 'desc')
 watch([sort, sortDir], ([v, d]) => { localStorage.setItem('fc2-sort', v); localStorage.setItem('fc2-sort-dir', d) })
-const saleDay = (g: Group) => String((g.info?.fc2 && !g.info.fc2.hold && (g.info.fc2 as any).date) || (g.info?.meta && !g.info.meta.missing && g.info.meta.date) || '').replace(/\//g, '-')
-const byText = (a: string, b: string) => !a ? (b ? 1 : 0) : !b ? -1 : a.localeCompare(b, 'ja', { numeric: true })
-const SORT_FN: Record<string, (a: Group, b: Group) => number> = {
-  date: (a, b) => { const x = saleDay(a), y = saleDay(b); return (!x !== !y ? (x ? -1 : 1) : y.localeCompare(x)) || b.mtime - a.mtime },
-  code: (a, b) => byText(a.code || '', b.code || ''),
-  updated: (a, b) => (b.info?.item?.updatedAt || 0) - (a.info?.item?.updatedAt || 0) || b.mtime - a.mtime,
-  rating: (a, b) => (ratingOf(b) ?? -1) - (ratingOf(a) ?? -1) || b.mtime - a.mtime,
-  watched: (a, b) => (watch_.value[b.key]?.count || 0) - (watch_.value[a.key]?.count || 0) || b.mtime - a.mtime,
-  last: (a, b) => (watch_.value[b.key]?.last || 0) - (watch_.value[a.key]?.last || 0) || b.mtime - a.mtime,
-}
-const visible = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value) && ratingOk(ratingOf(g), minRating.value)); const o = SORT_FN[sort.value] ? [...r].sort(SORT_FN[sort.value]) : [...r]; return sortDir.value === natural(sort.value) ? o : o.reverse() })
-const facetList = computed(() => base.value.map(fcOf))
-const base = computed(() => {
-  const s = q.value.trim().toLowerCase()
-  return groups.value.filter(g => (root.value === 'all' || (props.dbOnly ? g.owned === (root.value === 'owned') : g.files.some(f => f.root === root.value))) && (site.value === 'all' || g.site === site.value)
-    && (kind.value === 'all' || (kind.value === 'coded' ? !!g.code : kind.value === 'nocode' ? !g.code : kind.value === 'seen' ? !!watch_.value[g.key] : kind.value === 'unseen' ? !watch_.value[g.key] : kind.value === 'fav' ? favOf(g) : kind.value === 'fc2hub' ? fromHub(g) : kind.value === 'pp' ? fromPp(g) : kind.value === 'pphide' ? ppHidden(g) : kind.value === 'nothumb' ? noThumb(g) : KIND_TEST[kind.value] ? g.files.some(KIND_TEST[kind.value]) : noDb(g)))
-    && (!s || g.text.includes(s)))
-})
 // 최저 별점(docs/rating-filter-plan.md)
 const minRating = ref(loadMin('fc2-min-rating'))
 watch(minRating, v => { localStorage.setItem('fc2-min-rating', v) })
-const pageCount = computed(() => Math.max(1, Math.ceil(visible.value.length / pageSize.value)))
-const pageItems = computed(() => visible.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-const savePage = () => localStorage.setItem(PKEY, JSON.stringify({ page: page.value, sig: pageSig }))
-const sig = computed(() => JSON.stringify([q.value, root.value, site.value, kind.value, facet.value, sort.value, sortDir.value, minRating.value, pageSize.value]))
-watch(sig, n => { if (n !== pageSig) { if (pageSig) page.value = 1; pageSig = n; savePage() } }, { immediate: true })
-watch(pageCount, n => { if (groups.value.length && page.value > n) page.value = n })
-watch(pageSize, v => localStorage.setItem('fc2-page-size', String(v)))
-watch(page, () => { savePage(); const el = listTop.value; if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' }) })
-// 상세창 이전·다음: 필터·정렬된 목록 전체를 차례로, 닫으면 그 작품이 있는 페이지로
-const dIndex = computed(() => detail.value ? visible.value.findIndex(g => g.key === detail.value!.key) : -1)
-function step(d: number) { const g = visible.value[dIndex.value + d]; if (!g) return; detail.value = g; const n = visible.value[dIndex.value + d]; if (n?.thumb) new Image().src = bust(n.thumb) }
-function closeDetail() { const i = dIndex.value; detail.value = undefined; if (i >= 0) page.value = Math.floor(i / pageSize.value) + 1 }
-const minRatingItems = computed(() => { const r = base.value.filter(g => facetOk(fcOf(g), facet.value)); return MIN_RATINGS.map(o => ({ ...o, suffix: r.filter(g => ratingOk(ratingOf(g), o.value)).length.toLocaleString() })) })
+const total = computed(() => res.value?.total ?? 0)
+const pageCount = computed(() => res.value?.pages ?? 1)
+const pageItems = groups
+type Applied = { q: string; root: string; site: string; kind: string; min: string; sort: string; dir: string; facet: Facet }
+const draft = (): Applied => ({ q: q.value.trim(), root: root.value, site: site.value, kind: kind.value, min: minRating.value, sort: sort.value, dir: sortDir.value, facet: JSON.parse(JSON.stringify(facet.value)) })
+const applied = ref<Applied>(draft())
+const dirty = computed(() => JSON.stringify(draft()) !== JSON.stringify(applied.value))
+const params = (extra: Record<string, string> = {}) => {
+  const a = applied.value
+  return new URLSearchParams({ db: props.dbOnly ? 'true' : 'false', q: a.q, root: a.root, site: a.site, kind: a.kind, min: a.min, sort: a.sort, dir: a.dir, facet: JSON.stringify(a.facet), page: String(page.value), size: String(pageSize.value), ...extra })
+}
+async function getPage(extra: Record<string, string> = {}): Promise<PageRes> {
+  const r = await fetch('/api/fc2/page?' + params(extra))
+  const d = await r.json().catch(() => null)
+  if (!r.ok) throw new Error(d?.error || '불러오지 못했습니다.')
+  return d
+}
+// 보던 목록: 조건·쪽·지난 응답·스크롤을 저장해 두고 다시 들어오면 그대로(요청 안 함)
+const CACHE_KEY = FP + 'page-cache'
+function saveCache() { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ applied: applied.value, page: page.value, res: res.value, scroll: window.scrollY })) } catch { /* 저장 못 함 */ } }
+function restore() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null')
+    if (!c?.res || !c.applied) return false
+    const a: Applied = c.applied
+    applied.value = a; q.value = a.q; root.value = a.root; site.value = a.site; kind.value = a.kind; minRating.value = a.min; sort.value = a.sort; sortDir.value = a.dir as 'asc' | 'desc'; facet.value = a.facet
+    page.value = c.page; applyRes(c.res)
+    void nextTick(() => window.scrollTo(0, c.scroll || 0))
+    return true
+  } catch { return false }
+}
+function apply() { applied.value = draft(); page.value = 1; clearPick(); void load() }
+function goPage(p: number) { page.value = p; clearPick(); void load(); const el = listTop.value; if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' }) }
+watch(pageSize, v => { localStorage.setItem('fc2-page-size', String(v)); page.value = 1; void load() })
+// 상세창 이전·다음: 지금 쪽 안에서, 끝이면 옆 쪽을 받아 이어감
+const dIndex = computed(() => detail.value ? pageItems.value.findIndex(g => g.key === detail.value!.key) : -1)
+const navIndex = computed(() => dIndex.value < 0 ? -1 : (page.value - 1) * pageSize.value + dIndex.value)
+function step(d: number) {
+  const g = pageItems.value[dIndex.value + d]
+  if (g) { detail.value = g; const n = pageItems.value[dIndex.value + d]; if (n?.thumb) new Image().src = bust(n.thumb); return }
+  const np = page.value + (d > 0 ? 1 : -1)
+  if (dIndex.value < 0 || np < 1 || np > pageCount.value) return
+  page.value = np; void load(true).then(() => { const l = pageItems.value; if (l.length) detail.value = d > 0 ? l[0] : l[l.length - 1] })
+}
+function closeDetail() { detail.value = undefined; saveCache() }
+const minRatingItems = computed(() => MIN_RATINGS.map(o => ({ ...o, suffix: (res.value?.ratingCounts?.[o.value] ?? 0).toLocaleString() })))
 // 필터 모두 해제(정렬·보기 방식은 그대로)
-function resetFilters() { q.value = ''; root.value = 'all'; site.value = 'all'; kind.value = 'all'; minRating.value = 'all'; facet.value = emptyFacet() }
-// 보던 상세창 기억: 열려 있으면 그 작품 키, 닫으면 지움 → 목록을 처음 읽으면 다시 엶
+function resetFilters() { q.value = ''; root.value = 'all'; site.value = 'all'; kind.value = 'all'; minRating.value = 'all'; facet.value = emptyFacet(); apply() }
+// 보던 상세창 기억: 열려 있으면 그 작품 키, 닫으면 지움 → 다시 들어오면 엶
 const DKEY = FP + 'detail'
 watch(detail, d => { if (d) localStorage.setItem(DKEY, d.key); else localStorage.removeItem(DKEY) })
-let pending = ''
-watch(groups, gs => { if (pending && gs.length) { const k = pending; pending = ''; open(k) } })
-function open(key: string) { if (!groups.value.length) { pending = key; return } const g = groups.value.find(x => x.key === key); if (g) detail.value = g; else toast.add({ title: '라이브러리 목록에 없는 작품입니다' }) }
+// 키(또는 품번)로 작품 하나 열기: 지금 쪽에 없으면 서버에서 그 작품만 받음
+async function openKey(key: string) {
+  const g = groups.value.find(x => x.key === key || x.code === key)
+  if (g) { detail.value = g; return true }
+  try { const d = await getPage({ key }); const x = d.items?.[0]; if (x) { detail.value = toGroup(x); return true } } catch { /* 없음 */ }
+  return false
+}
+function open(key: string) { void openKey(key).then(ok => { if (!ok) toast.add({ title: '라이브러리 목록에 없는 작품입니다' }) }) }
 defineExpose({ open })
-const stopRestore = watch(groups, gs => { if (!gs.length) return; stopRestore(); const k = localStorage.getItem(DKEY); const g = k ? visible.value.find(x => x.key === k) : undefined; if (g && !detail.value) detail.value = g })
+onMounted(() => { const k = localStorage.getItem(DKEY); if (k) void openKey(k) })
 const activeFilters = computed(() => [root.value, site.value, kind.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
 </script>
 
 <template>
   <section class="fc2-library" aria-label="FC2 영상">
     <div class="fc2-bar">
-      <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
+      <UInput v-model="q" type="search" placeholder="제목·품번·출연자·판매자·태그·파일명" class="flex-1 min-w-48" aria-label="FC2 검색" @keydown.enter="apply"><template v-if="q" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="q = ''" /></template></UInput>
+      <UButton :variant="dirty ? 'solid' : 'soft'" icon="i-lucide-search" @click="apply">검색</UButton>
       <USelect v-if="dbOnly" v-model="root" :items="ownership" aria-label="라이브러리 보유 여부" class="w-36" />
       <UButton v-else variant="soft" :color="scan?.running ? 'error' : 'neutral'" :icon="scan?.running ? 'i-lucide-square' : 'i-lucide-folder-sync'" :disabled="!!scan?.stop" @click="startScan">{{ scan?.running ? (scan.stop ? '멈추는 중…' : `정지 (${scan.probe_total ? `코덱 ${scan.probed}/${scan.probe_total}` : `${scan.files}개`})`) : (dbOnly ? 'DB 스캔' : 'FC2 스캔') }}</UButton>
       <UButton variant="soft" :color="metaJob?.running ? 'error' : 'neutral'" :icon="metaJob?.running ? 'i-lucide-square' : 'i-lucide-refresh-cw'" @click="metaToggle">{{ metaJob?.running ? `정지 (${metaJob.done}/${metaJob.total})` : '작품 정보 가져오기' }}</UButton>
@@ -418,29 +441,30 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
           <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
       </div>
-      <FacetBar v-model="facet" :list="facetList" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
+      <FacetBar v-model="facet" :counts="res?.facets" :storage-key="dbOnly ? 'fc2db-facet' : 'fc2-facet'" :favorites="favs" @fav="setFav" />
     </FilterFold>
     <div class="fc2-bar">
-      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch?.running" @click="selecting = !selecting; picked = new Set()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton><TrashModeSwitch v-if="!dbOnly" site="fc2" />
+      <UButton size="sm" icon="i-lucide-list-checks" color="neutral" :variant="selecting ? 'solid' : 'soft'" :disabled="!!batch?.running" @click="selecting = !selecting; clearPick()">{{ selecting ? `${picked.size}개 선택` : '선택' }}</UButton><TrashModeSwitch v-if="!dbOnly" site="fc2" />
       <template v-if="selecting">
-        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running" @click="picked = new Set(visible.filter(pickable).map(g => g.key))">전체 선택 ({{ visible.filter(pickable).length }})</UButton>
-        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running || !picked.size" @click="picked = new Set()">해제</UButton>
+        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running" @click="pickPage">이 쪽 전체</UButton>
+        <UButton size="sm" variant="soft" color="neutral" :loading="pickBusy" :disabled="!!batch?.running" @click="pickMatching">검색 결과 전체 ({{ total.toLocaleString() }})</UButton>
+        <UButton size="sm" variant="soft" color="neutral" :disabled="!!batch?.running || !picked.size" @click="clearPick()">해제</UButton>
         <template v-if="!batch?.running">
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('supjav')">supjav에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('javten')">FC2HUB에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-refresh-cw" :disabled="!picked.size || !!metaJob?.running" @click="refetchPicked">작품 정보 재수집</UButton>
-          <UButton v-if="!dbOnly" size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" :disabled="!picked.size" @click="trashGroups(visible.filter(g => picked.has(g.key)))">휴지통으로 ({{ picked.size }})</UButton>
+          <UButton v-if="!dbOnly" size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" :disabled="!picked.size" @click="trashPicked">휴지통으로 ({{ picked.size }})</UButton>
         </template>
       </template>
       <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>
       <USelect v-model="cmdTarget" :items="targetItems" class="w-48 ml-auto" aria-label="수집 PC" @update:open="(o: boolean) => o && loadClients()" />
     </div>
     <p v-if="frames && (frames.running || frames.waiting || frames.queued)" class="auth-help frame-busy" role="status"><UIcon name="i-lucide-loader-circle" class="animate-spin" /> 썸네일 만드는 중<template v-if="frames.running"> · {{ frames.running.file }} · {{ frames.running.pct }}% · {{ frames.running.sec }}초</template> · 남은 작품 {{ frames.queued }}개</p>
-    <p ref="listTop" class="auth-help flex flex-wrap items-center gap-2"><span>{{ visible.length.toLocaleString() }}개<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, visible.length).toLocaleString() }})</template><template v-if="!dbOnly"> · 파일 {{ files.length.toLocaleString() }}개 · 폴더 설정은 설정 › FC2</template></span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
-    <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
+    <p ref="listTop" class="auth-help flex flex-wrap items-center gap-2"><span>{{ total.toLocaleString() }}개<template v-if="pageCount > 1"> ({{ ((page - 1) * pageSize + 1).toLocaleString() }}~{{ Math.min(page * pageSize, total).toLocaleString() }})</template><template v-if="!dbOnly"> · 파일 {{ (res?.fileCount ?? 0).toLocaleString() }}개 · 폴더 설정은 설정 › FC2</template></span><USelect v-model="pageSize" :items="PAGE_SIZES" size="xs" class="w-24 ml-auto" aria-label="한 페이지 개수" /></p>
+    <div v-if="pageCount > 1" class="fc2-pager"><UPagination :page="page" :total="total" @update:page="goPage" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
     <p v-if="error" role="alert" class="auth-help">{{ error }}</p>
-    <p v-else-if="!loading && dbOnly && !visible.length" class="empty">{{ groups.length ? '조건에 맞는 작품이 없습니다.' : '저장된 작품 정보가 없습니다.' }}</p>
-    <p v-else-if="!loading && !dbOnly && !files.length"  class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
+    <p v-else-if="!loading && dbOnly && !total" class="empty">{{ res?.all ? '조건에 맞는 작품이 없습니다.' : '저장된 작품 정보가 없습니다.' }}</p>
+    <p v-else-if="!loading && !dbOnly && res && !res.fileCount"  class="empty">스캔한 FC2 파일이 없습니다. 설정 › FC2에서 폴더를 추가하고 스캔하세요.</p>
     <ul :class="layout === 'grid' ? ['fc2-grid', { small: gridSmall }] : 'fc2-list'">
       <li v-for="g in pageItems" :key="g.key" class="fc2-item">
         <div class="fc2-row">
@@ -471,8 +495,8 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
         </div>
       </li>
     </ul>
-    <div v-if="pageCount > 1" class="fc2-pager"><UPagination v-model:page="page" :total="visible.length" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
-    <Fc2Detail ref="det" :trashable="!dbOnly" :group="detail" :views="watch_" :nav="dIndex >= 0 ? { index: dIndex, total: visible.length } : null" filterable :items="editItems" :thumb-src="bust" @close="closeDetail" @step="step" @filter="addFacet" @actor="id => actorId = id" @changed="q => load(q)" @watched="(k, w) => watch_ = { ...watch_, [k]: w }" />
+    <div v-if="pageCount > 1" class="fc2-pager"><UPagination :page="page" :total="total" @update:page="goPage" :items-per-page="pageSize" :sibling-count="1" show-edges /></div>
+    <Fc2Detail ref="det" :trashable="!dbOnly" :group="detail" :views="watch_" :nav="navIndex >= 0 ? { index: navIndex, total } : null" filterable :items="editItems" :thumb-src="bust" @close="closeDetail" @step="step" @filter="addFacet" @actor="id => actorId = id" @changed="q => load(q)" @watched="(k, w) => watch_ = { ...watch_, [k]: w }" />
     <ActorDetail :id="actorId" filterable :works="actorWorks" @close="actorId = null" @filter="n => { actorId = null; addFacet('actors', n) }" @open="actorOpen" />
   </section>
 </template>

@@ -62,5 +62,6 @@ const summary = computed(() => {
       </dd>
     </template>
   </dl>
+  <div v-if="$slots.shots" class="flex flex-wrap gap-2"><slot name="shots" /></div>
   <WorkScreenshots v-if="item?.codeKey && (item.fc2?.screenshots ?? item.meta?.screenshots)?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.fc2?.screenshots ?? item.meta?.screenshots ?? []" />
 </template>

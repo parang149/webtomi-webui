@@ -11,8 +11,9 @@ import { scrollToControls, useIncremental } from './incremental'
 import SourceTabs from './SourceTabs.vue'
 import RedditPane from './RedditPane.vue'
 import { ehentaiCover } from './ehentai-cover'
-const props = defineProps<{ books: {id:string;title:string;pages:number;readable?:boolean;metadata?:{source?:string;ehentai_id?:number}}[] }>()
-type LocalBook = (typeof props.books)[number]
+// books = 읽기 기록이 있는 받은 작품 {읽기 키: 작품}(/api/library/read-books)
+const props = defineProps<{ books: Record<string, {id:string;title:string;pages:number;readable?:boolean;metadata?:{source?:string;ehentai_id?:number}}> }>()
+type LocalBook = (typeof props.books)[string]
 const emit = defineEmits<{ read: [LocalBook & {remote?:boolean}]; localDetail: [LocalBook]; remoteDetail: [Gallery]; ehentaiRead: [EhentaiGallery, number, string]; ehentaiDetail: [EhentaiGallery]; toonRead: ['toon' | 'wolf', number, number, string]; toonDetail: [ToonSeries]; reading: [boolean] }>()
 const error = ref(''), busy = ref('')
 const filter = ref('all')
@@ -27,19 +28,7 @@ watch(source, value => {
 const layout = ref<'grid' | 'list'>(localStorage.getItem('history-layout') === 'grid' ? 'grid' : 'list')
 watch(layout, value => localStorage.setItem('history-layout', value))
 const coverErrors = ref(new Set<string>())
-const localBooks = computed(() => {
-  const books = new Map<string, (typeof props.books)[number]>()
-  for (const book of props.books) {
-    const key = readingHistory.value[book.id]?.key
-    if (!key || book.readable === false) continue
-    // 같은 번호를 두 사이트에서 받았으면 기록과 같은 사이트 파일을 먼저(Hitomi 기록 → Hitomi 파일)
-    const eh = book.metadata?.source === 'ehentai' || !!book.metadata?.ehentai_id
-    const want = key.startsWith('ehentai')
-    const old = books.get(key)
-    if (!old || (eh === want && (old.metadata?.source === 'ehentai' || !!old.metadata?.ehentai_id) !== want)) books.set(key, book)
-  }
-  return books
-})
+const localBooks = computed(() => new Map(Object.entries(props.books)))
 function coverUrl(entry: History) {
   const book = localBooks.value.get(entry.key)
   if (book) {

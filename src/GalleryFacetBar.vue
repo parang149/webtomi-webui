@@ -4,7 +4,7 @@ import { computed, watch } from 'vue'
 import FavSelect from './FavSelect.vue'
 import { emptyFilters, type Filters } from './search-filters'
 import { FAV_LABEL, favHits, galleryFavs, isGalleryFav, setGalleryFav, type GalleryEntry, type GalleryFav } from './gallery-fav'
-const props = defineProps<{ list: GalleryEntry[]; storageKey: string }>()
+const props = defineProps<{ list?: GalleryEntry[]; counts?: Record<keyof Filters, [string, number][]>; storageKey: string }>()
 const sel = defineModel<Filters>({ required: true })
 const KEYS = ['artist', 'group', 'series', 'character', 'tag'] as const
 try { const saved = JSON.parse(localStorage.getItem(props.storageKey) || 'null'); if (saved?.tag) sel.value = { ...emptyFilters(), ...saved } } catch { /* 없음 */ }
@@ -13,7 +13,8 @@ watch(sel, v => localStorage.setItem(props.storageKey, JSON.stringify(v)), { dee
 const ok = (e: GalleryEntry) => KEYS.every(k => sel.value[k].every(v => e[k].includes(v)))
 const counted = computed(() => {
   const m = Object.fromEntries(KEYS.map(k => [k, new Map<string, number>()])) as Record<keyof Filters, Map<string, number>>
-  for (const e of props.list) if (ok(e)) for (const k of KEYS) new Set(e[k]).forEach(v => m[k].set(v, (m[k].get(v) || 0) + 1))
+  if (props.counts) { for (const k of KEYS) for (const [v, c] of props.counts[k] || []) m[k].set(v, c); return m }
+  for (const e of props.list || []) if (ok(e)) for (const k of KEYS) new Set(e[k]).forEach(v => m[k].set(v, (m[k].get(v) || 0) + 1))
   return m
 })
 const items = computed(() => Object.fromEntries(KEYS.map(k => {
@@ -27,7 +28,7 @@ const toggle = (k: keyof Filters, v: string) => { const s = sel.value[k]; sel.va
 const picked = computed(() => KEYS.flatMap(k => sel.value[k].map(v => [k, v] as const)))
 const favs = computed(() => galleryFavs.value.filter(f => f.kind !== 'uploader'))
 const favOn = (f: { kind: string; name: string }) => f.kind !== 'uploader' && sel.value[f.kind as keyof Filters].includes(f.name)
-const favCount = (f: { kind: string; name: string }) => props.list.filter(e => favHits(e, f as GalleryFav)).length
+const favCount = (f: { kind: string; name: string }) => props.counts ? (f.kind === 'uploader' ? 0 : counted.value[f.kind as keyof Filters].get(f.name) ?? 0) : (props.list || []).filter(e => favHits(e, f as GalleryFav)).length
 </script>
 
 <template>

@@ -5,6 +5,7 @@ import { nextTick, computed, onMounted, onUnmounted, ref } from 'vue'
 import { ehentaiCover } from './ehentai-cover'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
 import TorrentPane from './TorrentPane.vue'
+import PreviewQueue from './PreviewQueue.vue'
 import SourceTabs from './SourceTabs.vue'
 import { coalesce, onLive } from './live'
 
@@ -21,7 +22,7 @@ const hasFinishedJobs = computed(() => jobs.value.some(job => job.status === 'co
 const filter = ref('all')
 const jobSort = ref('order')
 const sortDirection = ref<'asc' | 'desc'>('asc')
-const source = ref<'all' | 'hitomi' | 'ehentai' | 'toon' | 'torrent'>('all')
+const source = ref<'all' | 'hitomi' | 'ehentai' | 'toon' | 'torrent' | 'preview'>('all')
 const sourceJobs = computed(() => jobs.value.filter(job => source.value === 'all' || source.value === (job.source === 'wolf' ? 'toon' : job.source ?? 'hitomi')))
 function waitLabel(job: Job) {
   if (job.status !== 'downloading' || !job.retry_at) return ''
@@ -159,8 +160,9 @@ onUnmounted(() => { disposed = true; for (const f of offs) f() })
 </script>
 <template>
   <section><h2>다운로드</h2>
-    <SourceTabs v-model="source" label="다운로드 출처" torrent />
+    <SourceTabs v-model="source" label="다운로드 출처" torrent preview />
     <TorrentPane v-if="source === 'torrent'" />
+    <PreviewQueue v-else-if="source === 'preview'" />
     <template v-else>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="!jobs.length">다운로드 작업이 없습니다.</p>
 

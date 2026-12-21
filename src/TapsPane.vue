@@ -1,34 +1,41 @@
 <script setup lang="ts">
 import DetailNav from './DetailNav.vue'
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SortSelect from './SortSelect.vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
-import { codeFields, titleOf, urlTitleOf, newestCompare, thumbOf, ppThumb } from './code'
+import { codeFields, titleOf, urlTitleOf, thumbOf, ppThumb } from './code'
 import ItemEditor from './ItemEditor.vue'
 import { buildSuggest } from './suggest'
 import WorkSummary from './WorkSummary.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
+import PreviewInline from './PreviewInline.vue'
+import PreviewMany from './PreviewMany.vue'
+import NyaaDbJob from './NyaaDbJob.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import { onLive } from './live'
 import NyaaDownload from './NyaaDownload.vue'
 import NyaaPlay from './NyaaPlay.vue'
 import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
-import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
-import FacetBar, { emptyFacet, facetOf, facetOk, type Facet } from './FacetBar.vue'
+import { MIN_RATINGS, loadMin } from './rating-filter'
+import FacetBar, { emptyFacet, type Facet } from './FacetBar.vue'
 
 const props = defineProps<{ detailKey?: string; detailKeys?: string[] }>()
 const emit = defineEmits<{ close: [message?: string]; select: [key: string] }>()
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
-const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
+const STATUS: Record<string, string> = { unread: '미확인', reviewing: '보류', done: '완료' }
 const SORTS = [{ label: '최신순', value: 'newest', desc: true }, { label: '다운로드순', value: 'downloaded', desc: true }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent', desc: true }, { label: '별점순', value: 'rating', desc: true }]
 const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
-const items = ref<VaultItem[]>([])
-// 편집 자동완성: 편집 창을 열 때만 계산
-const suggest = computed(() => editorOpen.value ? buildSuggest(items.value.filter(i => !i.deletedAt) as any) : null)
+// 서버가 거르고 정렬해서 한 쪽만 줌(docs/server-paging-plan.md). 필터·검색어·정렬은 [검색]을 눌러야 적용, 상태 탭·받음 여부·쪽은 바로.
+type PageRes = { enabled: boolean; total: number; page: number; pages: number; items: VaultItem[]
+  counts: Record<'total' | 'unread' | 'reviewing' | 'done' | 'trash', number>; gotCounts: Record<'all' | 'download' | 'notdownload', number>
+  sourceCounts: Record<string, number>; ratingCounts: Record<string, number>; facets: Record<keyof Facet, [string, number][]>
+  ids?: { id: string; code?: string | null; codeKey?: string | null }[] }
+const res = ref<PageRes | null>(null)
+const items = computed(() => res.value?.items ?? [])
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
 const source = ref<'all' | 'supjav' | 'nocode' | 'download' | 'notdownload' | 'fc2db' | 'nofc2db' | 'fc2hold' | 'files' | 'nofiles'>('all')
 const sort = ref(SORTS.find(s => s.value === localStorage.getItem('taps-sort'))?.value ?? 'newest')
@@ -45,117 +52,99 @@ watch(gridView, v => localStorage.setItem('taps-layout', v ? 'grid' : 'list'))
 const natural = (v: string) => SORTS.find(s => s.value === v)?.desc ? 'desc' : 'asc'
 const sortDir = ref<'asc' | 'desc'>((['asc', 'desc'].includes(localStorage.getItem('taps-sort-dir') || '') ? localStorage.getItem('taps-sort-dir') : natural(sort.value)) as 'asc' | 'desc')
 watch([sort, sortDir], ([v, d]) => { localStorage.setItem('taps-sort', v); localStorage.setItem('taps-sort-dir', d) })
+const facet = ref<Facet>(emptyFacet())
+const minRating = ref(loadMin('taps-min-rating'))
+watch(minRating, v => localStorage.setItem('taps-min-rating', v))
+const gotSel = ref<'all' | 'download' | 'notdownload'>('all')
 
 const domain = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
-const isSupjav = (i: VaultItem) => i.url.startsWith('https://supjav.com/') || !!(i as any).supjav?.id
-// nyaa로 받은 품번은 기록 전용이어도 표시(완료), 열람·검색만 한 기록 전용은 숨김
 // 받음 = nyaa 다운로드 기록 또는 서버에 파일 있음(FC2 스캔)
 const got = (i: VaultItem) => !!i.nyaa?.downloaded?.count || !!i.files?.count
-const listable = (_i: VaultItem) => true // 기록 전용도 표시(완료 상태)
-const SOURCE_TEST: Record<string, (i: VaultItem) => boolean> = {
-  supjav: i => isSupjav(i), nocode: i => !i.codeKey, download: got, notdownload: i => !got(i),
-  fc2db: i => !!i.fc2 && !i.fc2.hold, nofc2db: i => /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2, fc2hold: i => !!i.fc2?.hold,
-  files: i => !!i.files?.count, nofiles: i => !!i.nyaa?.downloaded?.count && !i.files?.count,
-}
-const inSource = (i: VaultItem, src: string) => src === 'all' || (SOURCE_TEST[src] ? SOURCE_TEST[src](i) : true)
-const counts = computed(() => {
-  const c = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 }
-  for (const i of items.value) {
-    if (!listable(i)) continue
-    if (i.deletedAt !== null) { c.trash++; continue }
-    c.total++; c[i.status]++
-  }
-  return c
-})
+
+type Applied = { source: string; sort: string; dir: string; q: string; min: string; facet: Facet }
+const draft = (): Applied => ({ source: source.value, sort: sort.value, dir: sortDir.value, q: search.value.trim(), min: minRating.value, facet: JSON.parse(JSON.stringify(facet.value)) })
+const applied = ref<Applied>(draft())
+const dirty = computed(() => JSON.stringify(draft()) !== JSON.stringify(applied.value))
+const counts = computed(() => res.value?.counts ?? { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 })
 const tabs = computed(() => [
-  { label: '미완료', value: 'active' }, { label: `확인 중${counts.value.reviewing ? ` ${counts.value.reviewing}` : ''}`, value: 'reviewing' }, { label: `완료 ${counts.value.done}`, value: 'done' },
+  { label: '미완료', value: 'active' }, { label: `보류${counts.value.reviewing ? ` ${counts.value.reviewing}` : ''}`, value: 'reviewing' }, { label: `완료 ${counts.value.done}`, value: 'done' },
   { label: '전체', value: 'all' }, { label: `휴지통${counts.value.trash ? ` ${counts.value.trash}` : ''}`, value: 'trash' },
 ])
 // 완료·전체 탭에서만: 받음 여부 선택
-const gotSel = ref<'all' | 'download' | 'notdownload'>('all')
-const downloadSort = computed(() => sort.value === 'downloaded')
+const downloadSort = computed(() => applied.value.sort === 'downloaded')
 const gotShown = computed(() => !downloadSort.value && (view.value === 'done' || view.value === 'all'))
-const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: `${label} ${gotCounts.value[value as 'all']}` })))
-// 출처를 뺀 조건(상태 탭·검색)
-const preTab = computed(() => {
-  const q = search.value.trim().toLocaleLowerCase()
-  return items.value.filter(listable)
-    .filter(i => view.value === 'trash' ? i.deletedAt !== null : i.deletedAt === null && (view.value === 'all' || (view.value === 'active' ? i.status !== 'done' : i.status === view.value)))
-    .filter(i => !q || `${titleOf(i)} ${Object.values(i.urlTitles || {}).join(' ')}
-${i.url}
-${i.note}
-${i.code || ''}
-${i.fc2?.seller?.name || ''}
-${(i.fc2?.actors || []).map(x => x.name).join(' ')}
-${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}`.toLocaleLowerCase().includes(q))
-})
-const inTab = computed(() => preTab.value.filter(i => inSource(i, source.value)))
-watch(downloadSort, enabled => { if (enabled && source.value === 'notdownload') source.value = 'all' }, { immediate: true })
-const gotOk = (i: VaultItem) => { if (downloadSort.value) return got(i); const g = gotShown.value ? gotSel.value : 'all'; return g === 'download' ? got(i) : g === 'notdownload' ? !got(i) : true }
-// 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
-const sourceItems = computed(() => { const pre = preTab.value.filter(gotOk); return SOURCES.filter(o => !downloadSort.value || o.value !== 'notdownload').map(o => ({ ...o, suffix: pre.filter(i => inSource(i, o.value)).length.toLocaleString() })) })
-const gotCounts = computed(() => ({ all: inTab.value.length, download: inTab.value.filter(got).length, notdownload: inTab.value.filter(i => !got(i)).length }))
-const facet = ref<Facet>(emptyFacet())
-const fcOf = (i: any) => facetOf(i.fc2, i.meta, /^\d{6,10}$/.test(i.codeKey || ''), i.tags)
-const facetList = computed(() => inTab.value.filter(gotOk).map(fcOf))
-// 최저 별점(docs/rating-filter-plan.md)
-const minRating = ref(loadMin('taps-min-rating'))
-watch(minRating, v => { localStorage.setItem('taps-min-rating', v); page.value = 1 })
-const minRatingItems = computed(() => { const r = inTab.value.filter(gotOk).filter(i => facetOk(fcOf(i), facet.value)); return MIN_RATINGS.map(o => ({ ...o, suffix: r.filter(i => ratingOk(i.rating, o.value)).length.toLocaleString() })) })
+const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: `${label} ${res.value?.gotCounts[value as 'all'] ?? 0}` })))
+const sourceItems = computed(() => SOURCES.filter(o => sort.value !== 'downloaded' || o.value !== 'notdownload').map(o => ({ ...o, suffix: (res.value?.sourceCounts[o.value] ?? 0).toLocaleString() })))
+const minRatingItems = computed(() => MIN_RATINGS.map(o => ({ ...o, suffix: (res.value?.ratingCounts[o.value] ?? 0).toLocaleString() })))
 const activeFilters = computed(() => [source.value, minRating.value].filter(v => v !== 'all').length + Object.values(facet.value).reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0))
-const visible = computed(() => {
-  const list = inTab.value.filter(gotOk).filter(i => facetOk(fcOf(i), facet.value) && ratingOk(i.rating, minRating.value))
-  if (downloadSort.value) {
-    // 파일만 있어 받은 날짜를 모르는 작품은 양방향 모두 마지막에 둔다.
-    const time = (i: VaultItem) => Date.parse(i.nyaa?.downloaded?.last || i.nyaa?.downloaded?.first || '')
-    const times = new Map(list.map(i => [i, time(i)]))
-    return list.sort((a, b) => {
-      const x = times.get(a)!, y = times.get(b)!
-      return Number(isNaN(x)) - Number(isNaN(y)) || (sortDir.value === 'desc' ? y - x : x - y) || newestCompare(a, b)
-    })
-  }
-  const by: Record<string, (a: VaultItem, b: VaultItem) => number> = {
-    newest: newestCompare, order: (a, b) => a.createdAt - b.createdAt,
-    domain: (a, b) => domain(a.url).localeCompare(domain(b.url)), title: (a, b) => titleOf(a).localeCompare(titleOf(b)),
-    recent: (a, b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0),
-    rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || newestCompare(a, b),
-  }
-  const o = list.sort((a, b) => (by[sort.value] || by.newest)(a, b) || b.id.localeCompare(a.id))
-  return sortDir.value === natural(sort.value) ? o : o.reverse()
-})
-const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / PER_PAGE)))
-const shown = computed(() => visible.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE))
-watch([view, source, sort, search, gotSel, facet], () => { page.value = 1; selecting.value = false; selected.value = new Set() })
-watch(pages, n => { if (page.value > n) page.value = n })
+const total = computed(() => res.value?.total ?? 0)
+const pages = computed(() => res.value?.pages ?? 1)
+const shown = items
 
-let loading: Promise<void> | null = null, again = false
-async function refresh() {
-  if (loading) { again = true; return }
-  busy.value = true
-  loading = (async () => {
-    try {
-      const key = props.detailKey
-      const rows = await loadTaps(key)
-      if (key !== props.detailKey) return
-      items.value = rows
-      if (key && detail.value?.codeKey !== key) {
-        const item = items.value.find(i => i.codeKey === props.detailKey && !i.deletedAt)
-        if (!item) return emit('close', 'TAPS에서 해당 품번을 찾을 수 없습니다.')
-        showDetail(item)
-      }
-      if (detail.value) detail.value = items.value.find(i => i.id === detail.value?.id) || null
-      error.value = ''
-    }
-    catch (e) { error.value = `목록을 불러오지 못했습니다. ${e instanceof Error ? e.message : e}` }
-    finally { busy.value = false; loading = null; if (again) { again = false; void refresh() } }
-  })()
+const params = (extra: Record<string, string> = {}) => {
+  const a = applied.value
+  return new URLSearchParams({ view: view.value, source: a.source, got: gotSel.value, min: a.min, sort: a.sort, dir: a.dir, q: a.q, page: String(page.value), size: String(PER_PAGE), facet: JSON.stringify(a.facet), ...extra })
 }
+async function getPage(extra: Record<string, string> = {}): Promise<PageRes> {
+  const r = await fetch('/api/taps/page?' + params(extra))
+  const d = await r.json().catch(() => null)
+  if (!r.ok) throw new Error(d?.error || r.statusText)
+  return d
+}
+// 보던 목록: 조건·쪽·지난 응답·스크롤을 저장해 두고 다시 들어오면 그대로(요청 안 함)
+const CACHE_KEY = 'taps-page-cache'
+function saveCache() { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ applied: applied.value, view: view.value, got: gotSel.value, page: page.value, res: res.value, scroll: window.scrollY })) } catch { /* 저장 못 함 */ } }
+let restoring = false
+function restore() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null')
+    if (!c?.res) return false
+    restoring = true
+    applied.value = c.applied; source.value = c.applied.source; sort.value = c.applied.sort; sortDir.value = c.applied.dir; search.value = c.applied.q; minRating.value = c.applied.min; facet.value = c.applied.facet
+    view.value = c.view; gotSel.value = c.got; page.value = c.page; res.value = c.res
+    void nextTick(() => { restoring = false; window.scrollTo(0, c.scroll || 0) })
+    return true
+  } catch { restoring = false; return false }
+}
+let seq = 0
+async function fetchPage() {
+  const my = ++seq
+  busy.value = true
+  try {
+    const d = await getPage()
+    if (my !== seq) return
+    res.value = d; page.value = d.page
+    if (detail.value) detail.value = d.items.find(i => i.id === detail.value!.id) ?? detail.value
+    error.value = ''
+    saveCache()
+  } catch (e) { if (my === seq) error.value = `목록을 불러오지 못했습니다. ${e instanceof Error ? e.message : e}` }
+  finally { if (my === seq) busy.value = false }
+}
+function apply() { applied.value = draft(); page.value = 1; clearSel(); void fetchPage() }
+function goPage(p: number) { page.value = p; clearSel(); void fetchPage(); window.scrollTo(0, 0) }
+watch([view, gotSel], () => { if (restoring) return; page.value = 1; clearSel(); void fetchPage() })
+// 상세 모드(다른 화면에서 품번으로 연 경우): 그 항목만 받음
+async function loadDetail() {
+  const key = props.detailKey!
+  busy.value = true
+  try {
+    const rows = await loadTaps(key)
+    if (key !== props.detailKey) return
+    const item = rows.find(i => i.codeKey === key && !i.deletedAt)
+    if (!item) return emit('close', 'TAPS에서 해당 품번을 찾을 수 없습니다.')
+    if (detail.value?.codeKey !== key) showDetail(item); else detail.value = item
+    error.value = ''
+  } catch (e) { error.value = `목록을 불러오지 못했습니다. ${e instanceof Error ? e.message : e}` }
+  finally { busy.value = false }
+}
+const refresh = () => props.detailKey ? loadDetail() : fetchPage()
 
 async function change(item: VaultItem, fields: Fields) {
   saving.value = new Set(saving.value).add(item.id)
   try {
     const next = await editTaps(item.id, fields)
-    items.value = items.value.map(i => i.id === item.id ? next : i).filter(i => i)
+    if (res.value) res.value = { ...res.value, items: res.value.items.map(i => i.id === item.id ? next : i).filter(i => i) }
+    if (detail.value?.id === item.id) detail.value = next?.id === item.id ? next : null
     return true
   } catch (e) { error.value = `바꾸지 못했습니다. ${e instanceof Error ? e.message : e}`; return false }
   finally { const s = new Set(saving.value); s.delete(item.id); saving.value = s }
@@ -163,7 +152,7 @@ async function change(item: VaultItem, fields: Fields) {
 // 별점: 바로 저장(화면 먼저 바꾸고 실패하면 되돌림)
 async function rate(item: VaultItem, v: number | null) {
   const put = (r: number | null) => {
-    items.value = items.value.map(i => i.id === item.id ? { ...i, rating: r } : i)
+    if (res.value) res.value = { ...res.value, items: res.value.items.map(i => i.id === item.id ? { ...i, rating: r } : i) }
     if (detail.value?.id === item.id) detail.value = { ...detail.value, rating: r }
   }
   const old = item.rating ?? null
@@ -180,16 +169,51 @@ const open = (item: VaultItem) => { if (item.url) window.open(item.url, '_blank'
 
 // 선택해서 한꺼번에 바꾸기
 const selecting = ref(false)
+const toast = useToast()
 const selected = ref(new Set<string>())
-const toggle = (id: string) => { const s = new Set(selected.value); s.has(id) ? s.delete(id) : s.add(id); selected.value = s }
+// 선택한 항목의 품번(쪽을 넘겨도 남게)
+const selInfo = new Map<string, { code?: string | null; codeKey?: string | null }>()
+const remember = (i: { id: string; code?: string | null; codeKey?: string | null }) => selInfo.set(i.id, { code: i.code, codeKey: i.codeKey })
+function clearSel() { selected.value = new Set(); selInfo.clear() }
+const toggle = (id: string) => { const s = new Set(selected.value); const it = items.value.find(i => i.id === id); if (it) remember(it); s.has(id) ? s.delete(id) : s.add(id); selected.value = s }
 const allOnPage = computed({
   get: () => shown.value.length > 0 && shown.value.every(i => selected.value.has(i.id)),
-  set: v => { const s = new Set(selected.value); for (const i of shown.value) v ? s.add(i.id) : s.delete(i.id); selected.value = s },
+  set: v => { const s = new Set(selected.value); for (const i of shown.value) { remember(i); v ? s.add(i.id) : s.delete(i.id) } selected.value = s },
 })
+// 조건 전체 선택: 지금 검색 결과 전부(서버가 id·품번 목록을 줌)
+const allBusy = ref(false)
+async function selectMatching() {
+  allBusy.value = true
+  try { const d = await getPage({ ids: 'true', size: '1', page: '1' }); for (const x of d.ids || []) remember(x); selected.value = new Set((d.ids || []).map(x => x.id)) }
+  catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
+  finally { allBusy.value = false }
+}
+// 선택한 항목 중 품번 있는 것(같은 품번 한 번)
+const pickedCodes = computed(() => {
+  const m = new Map<string, { code: string; key: string }>()
+  for (const id of selected.value) { const i = selInfo.get(id); if (i?.codeKey && !m.has(i.codeKey)) m.set(i.codeKey, { code: i.code || i.codeKey, key: i.codeKey }) }
+  return [...m.values()]
+})
+const dbBusy = ref(false)
+const dbJob = ref<InstanceType<typeof NyaaDbJob>>()
+async function dbRefresh() {
+  busy.value = true
+  try {
+    const r = await fetch('/api/meta/refetch-many', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: pickedCodes.value.map(c => c.key), nyaa: true }) })
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || 'DB 갱신을 시작하지 못했습니다.')
+    toast.add({ title: `DB 갱신 요청 ${pickedCodes.value.length}건`, color: 'success' })
+    void dbJob.value?.read(); clearSel(); selecting.value = false
+  } catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
+  finally { busy.value = false }
+}
 async function bulk(kind: keyof typeof ACTIONS) {
   busy.value = true
-  try { for (const item of items.value.filter(i => selected.value.has(i.id))) await act(item, kind) }
-  finally { busy.value = false; selected.value = new Set(); selecting.value = false }
+  try {
+    const fields = { ...ACTIONS[kind], ...(kind === 'done' ? { completedAt: Date.now() } : kind === 'delete' ? { deletedAt: Date.now() } : {}) }
+    const r = await fetch('/api/taps/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [...selected.value], fields }) })
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '바꾸지 못했습니다.')
+  } catch (e) { error.value = String(e instanceof Error ? e.message : e) }
+  finally { busy.value = false; clearSel(); selecting.value = false; await fetchPage() }
 }
 
 // 휴지통 비우기
@@ -225,12 +249,83 @@ function stepDetail(delta: number) {
     const key = props.detailKeys?.[index]
     if (key) emit('select', key)
   } else if (shown.value[index]) showDetail(shown.value[index])
+  else {
+    const np = page.value + (delta > 0 ? 1 : -1)
+    if (np < 1 || np > pages.value) return
+    page.value = np; void fetchPage().then(() => { const l = shown.value; if (l.length) showDetail(delta > 0 ? l[0] : l[l.length - 1]) })
+  }
 }
-function searchFor(name: string) { detail.value = null; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
+const navIndex = computed(() => props.detailKey ? detailIndex.value : (page.value - 1) * PER_PAGE + detailIndex.value)
+function searchFor(name: string) { detail.value = null; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, ''); apply() }
 const codeInput = ref('')
 const detailOpen = computed({ get: () => !!detail.value, set: v => { if (!v) detail.value = null } })
 const showDetail = (item: VaultItem) => { detail.value = item; codeInput.value = item.codeManual || '' }
+// Pass = 받지 않고 완료, 보류 = 보류 상태. 누르면 다음 작품
+async function mark(kind: 'done' | 'hold') {
+  const it = detail.value; if (!it) return
+  if (work.value) return workMark(kind)
+  void change(it, kind === 'done' ? { status: 'done', completedAt: Date.now() } : { status: 'reviewing', completedAt: null })
+  stepDetail(1)
+}
+
+// 작업 모드(미확인만, 상세창에서): 켜면 1쪽 작품 프리뷰를 받고, 처리할 때마다 다음 작품 하나를 더 받음.
+// 완료한 작품 프리뷰는 두 작품 지나면 지우고(바로 앞은 [이전]으로 다시 보게 남김), 보류는 남김
+type WorkRef = { id: string; code?: string | null; codeKey?: string | null }
+const work = ref(false)
+const workList = ref<WorkRef[]>([])
+const workPos = ref(0)
+let workMax = 0, queuedTo = -1, beat: ReturnType<typeof setInterval> | undefined
+const workKind = new Map<string, 'done' | 'hold'>()
+const heartbeat = (on: boolean) => fetch('/api/preview/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null)
+async function queuePreviews(list: WorkRef[]) {
+  const items = list.filter(x => x.codeKey).map(x => ({ code: x.code || x.codeKey, key: x.codeKey }))
+  if (!items.length) return
+  const r = await fetch('/api/preview/queue-many', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) }).then(r => r.json()).catch(() => null)
+  if (r?.paused) await fetch('/api/preview/run', { method: 'POST' }).catch(() => null)
+}
+async function workShow(i: number) {
+  const r = workList.value[i]; if (!r) return
+  const d = await getPage({ only: r.id })
+  const it = d.items[0]
+  if (it) showDetail(it)
+}
+async function startWork() {
+  try {
+    const d = await getPage({ view: 'unread', ids: 'true', page: '1', size: '1' })
+    const list = d.ids || []
+    if (!list.length) { toast.add({ title: '작업할 미확인 작품이 없습니다', color: 'warning' }); return }
+    workList.value = list; workPos.value = 0; workMax = 0; workKind.clear()
+    const first = list.slice(0, PER_PAGE); queuedTo = first.length - 1
+    work.value = true; void heartbeat(true); clearInterval(beat); beat = setInterval(() => void heartbeat(true), 60_000)
+    void queuePreviews(first)
+    await workShow(0)
+  } catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
+}
+function stopWork() { work.value = false; clearInterval(beat); void heartbeat(false); void fetchPage() }
+async function workMark(kind: 'done' | 'hold') {
+  const it = detail.value; if (!it) return
+  void change(it, kind === 'done' ? { status: 'done', completedAt: Date.now() } : { status: 'reviewing', completedAt: null })
+  workKind.set(it.id, kind)
+  const next = workPos.value + 1
+  if (next > workMax) {
+    workMax = next
+    const old = workList.value[next - 2]
+    if (old?.codeKey && workKind.get(old.id) === 'done') void fetch(`/api/preview/item/${encodeURIComponent(old.codeKey)}`, { method: 'DELETE' }).catch(() => null)
+    if (workList.value[queuedTo + 1]) { queuedTo++; void queuePreviews([workList.value[queuedTo]!]) }
+  }
+  if (next >= workList.value.length) { toast.add({ title: '작업할 미확인 작품을 모두 처리했습니다', color: 'success' }); detail.value = null; stopWork(); return }
+  workPos.value = next
+  await workShow(next)
+}
+// [이전]은 바로 앞 작품 하나까지만(그 프리뷰는 남아 있음)
+function workPrev() { if (workPos.value > 0 && workPos.value >= workMax) { workPos.value--; void workShow(workPos.value) } }
+watch(detail, v => { if (!v && work.value) stopWork() })
+onBeforeUnmount(() => { if (work.value) { clearInterval(beat); void heartbeat(false) } })
 const editorOpen = ref(false)
+// 편집 자동완성: 편집 창을 처음 열 때 전체 목록을 한 번 받음
+const allItems = ref<VaultItem[] | null>(null)
+watch(editorOpen, o => { if (o && !allItems.value) loadTaps().then(r => { allItems.value = r }).catch(() => {}) })
+const suggest = computed(() => editorOpen.value && allItems.value ? buildSuggest(allItems.value.filter(i => !i.deletedAt) as any) : null)
 // 편집 창 저장: 제목·품번이 바뀌면 품번 칸을 확장과 같은 규칙으로 계산해 함께 보냄
 async function saveItem(fields: Record<string, any>) {
   const item = detail.value
@@ -241,13 +336,12 @@ async function saveItem(fields: Record<string, any>) {
   if ('codeManual' in fields) Object.assign(out, codeFields(urlTitleOf(item) || item.title, 'codeManual' in fields ? fields.codeManual || '' : item.codeManual || '', item.url, 'codeManual' in fields ? '' : item.code || ''))
   if ('codeManual' in fields && !confirm('품번을 바꾸면 같은 품번 항목이 있을 때 하나로 합쳐집니다. 저장할까요?')) return
   if (fields.status === 'done' && item.status !== 'done') out.completedAt = Date.now()
-  if (await change(item, out as Fields)) { editorOpen.value = false; detail.value = items.value.find(i => i.id === item.id) || null }
+  if (await change(item, out as Fields)) editorOpen.value = false
 }
 async function saveCode() {
   const item = detail.value
   if (!item) return
   await change(item, codeFields(urlTitleOf(item) || item.title, codeInput.value, item.url))
-  detail.value = items.value.find(i => i.id === item.id) || null // 다른 항목에 합쳐졌으면 닫음(목록은 SSE로 갱신)
 }
 
 // 메모 / 태그
@@ -277,23 +371,24 @@ const sub = (i: VaultItem) => [STATUS[i.status], i.rating != null ? `★${i.rati
 
 const offVault = onLive('vault', () => void refresh())
 const offSync = onLive('sync', () => void refresh())
-onMounted(() => void refresh())
+onMounted(() => { if (props.detailKey || !restore()) void refresh() })
 watch(() => props.detailKey, () => void refresh())
-onBeforeUnmount(() => { offVault(); offSync() })
+onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value) saveCache() })
 </script>
 
 <template>
   <section class="flex flex-col gap-3">
     <template v-if="!detailKey">
     <div class="grid grid-cols-5 gap-2">
-      <div v-for="[key, label] in [['total', '보관함 전체'], ['unread', '미확인'], ['reviewing', '확인 중'], ['done', '완료'], ['trash', '휴지통']]" :key="key" class="rounded-lg bg-elevated px-2 py-2 sm:px-3">
+      <div v-for="[key, label] in [['total', '보관함 전체'], ['unread', '미확인'], ['reviewing', '보류'], ['done', '완료'], ['trash', '휴지통']]" :key="key" class="rounded-lg bg-elevated px-2 py-2 sm:px-3">
         <strong class="block text-base sm:text-lg">{{ counts[key as keyof typeof counts].toLocaleString() }}</strong><span class="text-xs text-muted">{{ label }}</span>
       </div>
     </div>
     <UTabs v-model="view" :items="tabs" :content="false" size="md" class="w-full" />
     <UTabs v-if="gotShown" v-model="gotSel" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
     <div class="flex flex-wrap gap-1.5">
-      <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500"><template v-if="search" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="search = ''" /></template></UInput>
+      <UInput v-model="search" size="md" icon="i-lucide-search" @keydown.enter="apply" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-40 flex-1" :maxlength="500"><template v-if="search" #trailing><UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" aria-label="검색어 지우기" @click="search = ''" /></template></UInput>
+      <UButton size="md" :variant="dirty ? 'solid' : 'soft'" icon="i-lucide-search" :disabled="busy" @click="apply">검색</UButton>
       <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="refresh" />
     </div>
     <FilterFold storage-key="taps-filter-open" :active="activeFilters">
@@ -306,37 +401,46 @@ onBeforeUnmount(() => { offVault(); offSync() })
         </USelect>
         <SortSelect v-model="sort" v-model:direction="sortDir" size="md" :options="SORTS" class="w-32" label="정렬" />
       </div>
-      <FacetBar v-model="facet" :list="facetList" storage-key="taps-facet" />
+      <FacetBar v-model="facet" :counts="res?.facets" storage-key="taps-facet" />
     </FilterFold>
 
     <div class="flex flex-wrap items-center gap-1.5">
-      <div role="group" aria-label="항목 열기 모드" class="inline-flex gap-0.5 rounded-lg bg-elevated p-0.5">
-        <UButton v-for="mode in [false, true]" :key="String(mode)" size="sm" :aria-pressed="detailMode === mode"
-          :color="detailMode === mode ? 'primary' : 'neutral'" :variant="detailMode === mode ? 'solid' : 'ghost'"
-          :icon="mode ? 'i-lucide-panel-top' : 'i-lucide-external-link'" @click="detailMode = mode">{{ mode ? '상세' : '새 탭' }}</UButton>
-      </div>
-      <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; selected = new Set()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
-      <span v-if="!selecting" class="text-sm text-muted">{{ visible.length.toLocaleString() }}개</span>
+      <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; clearSel()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
+      <UButton size="sm" color="primary" variant="soft" icon="i-lucide-play" :disabled="!!detailKey" @click="startWork">작업 모드</UButton>
+      <span v-if="!selecting" class="text-sm text-muted">{{ total.toLocaleString() }}개</span>
       <template v-if="selecting">
-        <UCheckbox v-model="allOnPage" label="이 쪽 전체" />
         <template v-if="view !== 'trash'">
           <UButton size="sm" variant="soft" :disabled="busy || !selected.size" @click="bulk('done')">완료</UButton>
           <UButton size="sm" color="neutral" variant="soft" :disabled="busy || !selected.size" @click="bulk('unread')">미확인</UButton>
           <UButton size="sm" color="error" variant="soft" :disabled="busy || !selected.size" @click="bulk('delete')">휴지통</UButton>
+          <UButton size="sm" variant="soft" icon="i-lucide-refresh-cw" :disabled="busy || dbBusy || !pickedCodes.length" @click="dbRefresh">선택 DB 갱신</UButton>
+          <PreviewMany :items="pickedCodes" :disabled="busy" @done="clearSel(); selecting = false" />
         </template>
         <UButton v-else size="sm" variant="soft" :disabled="busy || !selected.size" @click="bulk('restore')">복원</UButton>
       </template>
-      <span class="ml-auto text-xs text-muted">{{ visible.length.toLocaleString() }}개</span>
       <UButton v-if="view === 'trash'" size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" :disabled="busy || !counts.trash" @click="trashConfirm = true">휴지통 비우기</UButton>
+      <div class="ml-auto flex items-center gap-1.5">
+        <div role="group" aria-label="항목 열기 모드" class="inline-flex gap-0.5 rounded-lg bg-elevated p-0.5">
+        <UButton v-for="mode in [false, true]" :key="String(mode)" size="sm" :aria-pressed="detailMode === mode"
+          :color="detailMode === mode ? 'primary' : 'neutral'" :variant="detailMode === mode ? 'solid' : 'ghost'"
+          :icon="mode ? 'i-lucide-panel-top' : 'i-lucide-external-link'" @click="detailMode = mode">{{ mode ? '상세' : '새 탭' }}</UButton>
+      </div>
       <UFieldGroup role="group" aria-label="보기 방식">
         <UButton v-for="v in ([{ grid: false, icon: 'i-lucide-list', label: '목록 보기' }, { grid: true, icon: 'i-lucide-layout-grid', label: '그리드 보기' }] as const)" :key="v.label" size="sm" square
           :icon="v.icon" :aria-label="v.label" :title="v.label" :aria-pressed="gridView === v.grid" :color="gridView === v.grid ? 'primary' : 'neutral'" :variant="gridView === v.grid ? 'solid' : 'outline'" @click="gridView = v.grid" />
       </UFieldGroup>
+      </div>
+    </div>
+    <NyaaDbJob ref="dbJob" v-model:busy="dbBusy" />
+    <div v-if="selecting && items.length" class="flex flex-wrap items-center gap-3 px-2">
+      <UCheckbox v-model="allOnPage" label="이 쪽 전체 선택" />
+      <UButton size="xs" variant="soft" color="neutral" icon="i-lucide-list-checks" :loading="allBusy" @click="selectMatching">검색 결과 전체 선택 ({{ total.toLocaleString() }}개)</UButton>
+      <UButton v-if="selected.size" size="xs" variant="ghost" color="neutral" @click="clearSel">선택 해제</UButton>
     </div>
 
     <p v-if="error" class="text-sm text-error" role="alert">{{ error }}</p>
-    <p v-if="busy && !items.length" class="py-8 text-center text-muted">불러오는 중…</p>
-    <p v-else-if="!items.length" class="py-8 text-center text-muted">아직 보관함 항목이 없습니다. PC 탭 보관함에서 연동을 켜세요.</p>
+    <p v-if="busy && !res" class="py-8 text-center text-muted">불러오는 중…</p>
+    <p v-else-if="res && !counts.total && !counts.trash" class="py-8 text-center text-muted">아직 보관함 항목이 없습니다. PC 탭 보관함에서 연동을 켜세요.</p>
 
     <div v-else-if="gridView" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="저장 항목">
       <p v-if="!shown.length" class="col-span-full py-8 text-center text-muted">표시할 항목이 없습니다.</p>
@@ -371,14 +475,24 @@ onBeforeUnmount(() => { offVault(); offSync() })
       </li>
     </ul>
     <div v-if="pages > 1" class="flex justify-center">
-      <UPagination v-model:page="page" :total="visible.length" :items-per-page="PER_PAGE" :sibling-count="1" size="sm" show-edges />
+      <UPagination :page="page" :total="total" @update:page="goPage" :items-per-page="PER_PAGE" :sibling-count="1" size="sm" show-edges />
     </div>
 
     </template>
     <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
       <template #body>
         <div v-if="detail" :key="detail.id" class="fc2-g">
-          <WorkSummary :item="detail" :image="imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
+          <!-- 작업 모드: 썸네일 자리에 프리뷰(재생 전엔 썸네일), 바로 아래 다운로드·Pass/보류 -->
+          <template v-if="work">
+            <PreviewInline v-if="detail.codeKey" :key="'w' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" :poster="imageOf(detail)" />
+            <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+            <div class="grid grid-cols-2 gap-2">
+              <UButton size="lg" block icon="i-lucide-check" color="success" variant="solid" @click="mark('done')">Pass (완료)</UButton>
+              <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="mark('hold')">보류</UButton>
+            </div>
+          </template>
+          <WorkSummary :item="detail" :image="work ? '' : imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
+            <template v-if="!work && detail.codeKey && !detail.deletedAt && !detail.files?.count && !download?.transfer?.done" #shots><PreviewInline :key="'p' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" /></template>
             <template #side>
             <div class="flex flex-wrap gap-2">
               <UButton v-if="detail.url" icon="i-lucide-external-link" variant="soft" @click="open(detail)">새 탭에서 열기</UButton>
@@ -392,12 +506,21 @@ onBeforeUnmount(() => { offVault(); offSync() })
             <DbCollectButtons :key="detail.codeKey" :info="detail" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
               :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
           </div>
-          <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
-          <p v-else-if="!detail.deletedAt" class="text-muted">다운로드하려면 편집에서 품번을 입력하세요.</p>
+          <div v-if="!work && !detail.deletedAt" class="grid grid-cols-2 gap-2">
+            <UButton size="lg" block icon="i-lucide-check" color="success" variant="solid" @click="mark('done')">Pass (완료)</UButton>
+            <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="mark('hold')">보류</UButton>
+          </div>
+          <NyaaDownload ref="download" v-if="!work && detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+          <p v-else-if="!work && !detail.deletedAt" class="text-muted">다운로드하려면 편집에서 품번을 입력하세요.</p>
         </div>
       </template>
-      <template v-if="detailIndex >= 0" #footer>
-        <DetailNav gestures :busy="!!detailKey && detail?.codeKey !== detailKey" :index="detailIndex" :total="detailKeys?.length ?? shown.length" @step="stepDetail" />
+      <template v-if="work" #footer>
+        <UButton variant="soft" color="neutral" icon="i-lucide-chevron-left" :disabled="workPos === 0 || workPos < workMax" @click="workPrev">이전</UButton>
+        <span class="text-sm tabular-nums">작업 {{ workPos + 1 }} / {{ workList.length }}</span>
+        <UButton variant="soft" color="error" icon="i-lucide-square" @click="detail = null">작업 끝</UButton>
+      </template>
+      <template v-else-if="detailIndex >= 0" #footer>
+        <DetailNav gestures :busy="!!detailKey && detail?.codeKey !== detailKey" :index="navIndex" :total="detailKeys?.length ?? total" @step="stepDetail" />
       </template>
     </WorkDetailModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
