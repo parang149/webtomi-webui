@@ -257,7 +257,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
             <template v-if="g.info?.fc2"><dt>출처 색</dt><dd class="flex flex-wrap items-center gap-1 text-xs"><UBadge v-for="(c, k) in SRC_COLOR" :key="k" size="sm" variant="soft" :color="(c.color as any)">{{ c.label }}</UBadge><UBadge size="sm" variant="outline" color="neutral">직접 넣음</UBadge><span class="text-muted">· 점 = 그 이름을 준 출처(여럿일 때)</span></dd></template>
             <dt>파일</dt><dd><div v-for="f in g.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }}<small v-if="f.manual" class="text-muted"> (품번 직접 지정)</small> · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd>
           </dl>
-          <WorkScreenshots v-if="g.info?.meta?.screenshots?.length" :key="g.key" :code-key="g.key" :shots="g.info.meta.screenshots" />
+          <WorkScreenshots v-if="(g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots)?.length" :key="g.key" :code-key="g.key" :shots="g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots ?? []" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="g.info?.item" size="sm" variant="soft" icon="i-lucide-pencil" @click="editorOpen = true">편집</UButton>
             <template v-else><UButton size="sm" variant="soft" icon="i-lucide-pencil" @click="askCode">품번 넣기</UButton><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-file-plus" :loading="regBusy" @click="register">품번 없이 작품으로 등록</UButton></template>

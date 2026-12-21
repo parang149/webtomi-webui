@@ -296,8 +296,7 @@ onActivated(() => {
     }
     previousDetail = undefined
   })
-  if (!results.value && !busy.value) void search()
-  else void refreshMarks()
+  if (results.value) void refreshMarks()
   void readJob()
   offMarks = [onLive('nyaajob', readJob), onLive('sync', readJob), onLive('sync', refreshMarks), onLive('vault', refreshMarks), onLive('nyaa', data => {
     const event = JSON.parse(data)
@@ -317,8 +316,19 @@ onDeactivated(() => {
   offMarks.forEach(stop => stop())
   controller?.abort()
 })
+const uploaderFailed = ref(false)
 watch(selected, (hit, _, cleanup) => {
+  uploaderFailed.value = false
   if (hit) {
+    if (!hit.uploader && hit.torrent) {
+      const task = new AbortController()
+      cleanup(() => task.abort())
+      void nyaa<string>('uploader', hit.torrent, task.signal).then(name => {
+        if (task.signal.aborted) return
+        hit.uploader = name
+        save()
+      }).catch(() => { if (!task.signal.aborted) uploaderFailed.value = true })
+    }
     if (!viewed.value.has(hit.hash)) {
       void nyaa('view', hit.hash).then(() => viewed.value.add(hit.hash))
         .catch(() => toast.add({ title:'확인 기록 저장 실패', color:'error' }))
@@ -413,7 +423,7 @@ watch(selected, (hit, _, cleanup) => {
     <WorkDetailModal :open="!!selected" :title-class="selected && nameClass(selected)" :title="work?.fc2?.title || work?.meta?.title || (work && titleOf(work)) || selected?.code || '토렌트 상세'" @update:open="open => { if (!open) selected = undefined }">
       <template #body>
         <div v-if="selected" ref="detailBody" class="fc2-g" @touchstart.passive="touchStart" @touchend.passive="touchEnd">
-          <WorkSummary :item="work" :code="selected.code" :image="thumb">
+          <WorkSummary :item="work" :code="selected.code" :image="thumb" copy-labels>
             <template v-if="download?.transfer?.done || work?.url" #side>
             <div class="flex flex-wrap gap-2">
               <UButton v-if="work?.url && /^https?:/.test(work.url)" :to="work.url" target="_blank" icon="i-lucide-external-link" variant="soft">새 탭에서 열기</UButton>
@@ -423,6 +433,7 @@ watch(selected, (hit, _, cleanup) => {
           </WorkSummary>
           <dl class="sub">
             <dt>토렌트</dt><dd><span :class="nameClass(selected)">{{ selected.title }}</span></dd>
+            <dt>업로더</dt><dd>{{ selected.uploader || (uploaderFailed || !selected.torrent ? '확인 불가' : '조회 중…') }}</dd>
             <dt>용량</dt><dd>{{ selected.size }}</dd>
             <dt>등록 날짜</dt><dd>{{ selected.date }}</dd>
             <dt>시드 / 리치</dt><dd>{{ selected.seeds }} / {{ selected.peers }}</dd>

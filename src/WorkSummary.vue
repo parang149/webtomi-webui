@@ -5,7 +5,7 @@ import { detailRows, LINK_ROWS, linkText } from './code'
 import { copyText } from './fc2-groups'
 import type { VaultItem } from './vault-client'
 
-const props = defineProps<{ item?: VaultItem; code?: string | null; image?: string; taps?: boolean; searchFor?: (name:string)=>void }>()
+const props = defineProps<{ item?: VaultItem; code?: string | null; image?: string; taps?: boolean; copyLabels?: boolean; searchFor?: (name:string)=>void }>()
 const toast = useToast()
 const code = computed(() => props.code || props.item?.code || props.item?.codeKey)
 const names = ['출연자', '판매자', '판매원 품번', '태그']
@@ -44,6 +44,7 @@ const summary = computed(() => {
       <dd v-if="names.includes(k) && v !== '수집된 태그 없음'" class="flex flex-wrap gap-1" :class="{ actors: k === '출연자' }">
         <template v-for="name in v.split(k === '판매자' ? ' / ' : ', ')" :key="name">
           <UButton v-if="searchFor" size="xs" variant="soft" @click="searchFor(name)">{{ name }}</UButton>
+          <UButton v-else-if="copyLabels && (k === '출연자' || k === '태그')" class="copy-label" variant="soft" :title="k + ' 복사'" @click="copyText(name, k, toast)">{{ name }}</UButton>
           <UBadge v-else size="sm" variant="soft">{{ name }}</UBadge>
         </template>
       </dd>
@@ -61,9 +62,10 @@ const summary = computed(() => {
       </dd>
     </template>
   </dl>
-  <WorkScreenshots v-if="item?.codeKey && item.meta?.screenshots?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.meta.screenshots" />
+  <WorkScreenshots v-if="item?.codeKey && (item.fc2?.screenshots ?? item.meta?.screenshots)?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.fc2?.screenshots ?? item.meta?.screenshots ?? []" />
 </template>
 
 <style scoped>
 .actors > * { font-size: inherit; font-weight: 700; color: #f472b6; background: #f472b616; }
+.copy-label { font-size: 14px; line-height: 1.3; padding: 2px 6px; }
 </style>
