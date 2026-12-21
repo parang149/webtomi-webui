@@ -2,6 +2,7 @@
 export type Gallery = { id: number; title: string; language: string; pages: number; date?: string | null; artists: string[]; kind?: string; groups?: string[]; series?: string[]; characters?: string[]; tags?: { tag: string; female?: number | string; male?: number | string }[] }
 </script>
 <script setup lang="ts">
+import DetailNav from './DetailNav.vue'
 import { kindColor } from './type-colors'
 import CompareSelect from "./OptionSelect"
 import { notify } from './notifications'
@@ -218,6 +219,11 @@ async function search(page = 1, fresh = false) {
   finally { busy.value = false }
   if (!error.value && !fresh) await scrollToSearchResults(() => resultsStart.value)
 }
+const detailIndex = computed(() => result.value?.items.findIndex(i => i.id === props.detailItem?.id) ?? -1)
+function stepDetail(delta: number) {
+  const item = result.value?.items[detailIndex.value + delta]
+  if (item) emit('detail', item)
+}
 </script>
 <template>
   <section>
@@ -281,11 +287,14 @@ async function search(page = 1, fresh = false) {
       </div>
       <nav class="pager" aria-label="검색 결과 페이지"><UPagination :page="result.page" :total="result.total" :items-per-page="result.page_size" :sibling-count="1" :disabled="busy" show-edges color="neutral" active-color="primary" :ui="{ first: 'max-sm:hidden', last: 'max-sm:hidden' }" @update:page="search" /></nav>
     </div>
-    <UModal title="작품 상세" :open="!!selected" :ui="{ content: 'sm:max-w-3xl' }" @update:open="open => { if (!open) emit('closeDetail') }">
+    <UModal :title="displayedDetail?.title || '작품 상세'" :open="!!selected" :ui="{ content: 'work-detail sm:max-w-3xl', footer: 'justify-center gap-3 py-2' }" @update:open="open => { if (!open) emit('closeDetail') }">
         <template #body><div class="gallery-detail">
-          <template v-if="displayedDetail"><GalleryDetail refreshable :refreshing="refreshing" @refresh="refreshDetail" :title="displayedDetail.title" :cover="localCovers?.get(`hitomi:${displayedDetail.id}`) ?? `/api/galleries/${displayedDetail.id}/cover`" :kind="displayedDetail.kind" :badge="readBadge(displayedDetail.id,displayedDetail.pages,true)" :info="`${displayedDetail.language || '언어 정보 없음'} · ${displayedDetail.pages}페이지`" :id="displayedDetail.id" :fields="[{name:'작가',values:displayedDetail.artists},{name:'그룹',values:displayedDetail.groups},{name:'시리즈',values:displayedDetail.series},{name:'캐릭터',values:displayedDetail.characters}]" :tags="displayedDetail.tags" :date="uploadDate(displayedDetail.date) ? `업로드 ${uploadDate(displayedDetail.date)}` : ''"><template #actions><UButton v-if="!readerDetail" class="read-button" :disabled="!displayedDetail.pages" @click="readDetail">{{ record(displayedDetail.id,true) ? '이어 읽기' : '읽기' }}</UButton><UButton variant="outline" color="neutral" :disabled="downloading !== null || downloadedIds.has(displayedDetail.id) || pending.has(displayedDetail.id)" @click="download(displayedDetail.id)">{{ downloadedIds.has(displayedDetail.id) ? '다운로드 완료' : pending.has(displayedDetail.id) ? '다운로드 중' : '다운로드' }}</UButton></template><p v-if="notices[displayedDetail.id]" role="status">{{ notices[displayedDetail.id] }}</p></GalleryDetail></template>
+          <template v-if="displayedDetail"><GalleryDetail :key="displayedDetail.id" hide-title refreshable :refreshing="refreshing" @refresh="refreshDetail" :title="displayedDetail.title" :cover="localCovers?.get(`hitomi:${displayedDetail.id}`) ?? `/api/galleries/${displayedDetail.id}/cover`" :kind="displayedDetail.kind" :badge="readBadge(displayedDetail.id,displayedDetail.pages,true)" :info="`${displayedDetail.language || '언어 정보 없음'} · ${displayedDetail.pages}페이지`" :id="displayedDetail.id" :fields="[{name:'작가',values:displayedDetail.artists},{name:'그룹',values:displayedDetail.groups},{name:'시리즈',values:displayedDetail.series},{name:'캐릭터',values:displayedDetail.characters}]" :tags="displayedDetail.tags" :date="uploadDate(displayedDetail.date) ? `업로드 ${uploadDate(displayedDetail.date)}` : ''"><template #actions><UButton v-if="!readerDetail" class="read-button" :disabled="!displayedDetail.pages" @click="readDetail">{{ record(displayedDetail.id,true) ? '이어 읽기' : '읽기' }}</UButton><UButton variant="outline" color="neutral" :disabled="downloading !== null || downloadedIds.has(displayedDetail.id) || pending.has(displayedDetail.id)" @click="download(displayedDetail.id)">{{ downloadedIds.has(displayedDetail.id) ? '다운로드 완료' : pending.has(displayedDetail.id) ? '다운로드 중' : '다운로드' }}</UButton></template><p v-if="notices[displayedDetail.id]" role="status">{{ notices[displayedDetail.id] }}</p></GalleryDetail></template>
     
         </div></template>
+      <template v-if="!readerDetail && result && detailIndex >= 0" #footer>
+        <DetailNav :index="detailIndex" :total="result.items.length" @step="stepDetail" />
+      </template>
     </UModal>
     <p class="help">다운로드는 서버에 저장됩니다. 진행 상황은 다운로드 탭에서 확인하세요.</p>
   </section>

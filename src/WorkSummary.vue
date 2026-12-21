@@ -41,10 +41,10 @@ const summary = computed(() => {
     </dd></template>
     <template v-for="[k,v] in summary.main" :key="k+v">
       <dt>{{ k }}</dt>
-      <dd v-if="names.includes(k) && v !== '수집된 태그 없음'" class="flex flex-wrap gap-1" :class="{ actors: k === '출연자' }">
+      <dd v-if="names.includes(k) && v !== '수집된 태그 없음'" class="detail-labels" :class="{ actors: k === '출연자' }">
         <template v-for="name in v.split(k === '판매자' ? ' / ' : ', ')" :key="name">
           <UButton v-if="searchFor" size="xs" variant="soft" @click="searchFor(name)">{{ name }}</UButton>
-          <UButton v-else-if="copyLabels && (k === '출연자' || k === '태그')" class="copy-label" variant="soft" :title="k + ' 복사'" @click="copyText(name, k, toast)">{{ name }}</UButton>
+          <UButton v-else-if="copyLabels && (k === '출연자' || k === '태그')" variant="soft" :title="k + ' 복사'" @click="copyText(name, k, toast)">{{ name }}</UButton>
           <UBadge v-else size="sm" variant="soft">{{ name }}</UBadge>
         </template>
       </dd>
@@ -64,8 +64,3 @@ const summary = computed(() => {
   </dl>
   <WorkScreenshots v-if="item?.codeKey && (item.fc2?.screenshots ?? item.meta?.screenshots)?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.fc2?.screenshots ?? item.meta?.screenshots ?? []" />
 </template>
-
-<style scoped>
-.actors > * { font-size: inherit; font-weight: 700; color: #f472b6; background: #f472b616; }
-.copy-label { font-size: 14px; line-height: 1.3; padding: 2px 6px; }
-</style>

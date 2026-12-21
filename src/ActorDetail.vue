@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DetailNav from './DetailNav.vue'
 // 배우 상세(배우 DB): 대표 이름·예명·출처·프로필(MetaTube)·확인 필요 처리 + 라이브러리 안 그 배우 작품
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { keyStep } from './swipe-nav'
@@ -232,8 +233,8 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
 </script>
 
 <template>
-  <UModal :open="!!a" :title="a?.name || ''" :fullscreen="mobile" :ui="{ content: 'sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }" @update:open="v => { if (!v) emit('close') }">
-    <template v-if="a && nav" #footer><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 배우" :disabled="nav.index <= 0" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 배우" :disabled="nav.index >= nav.total - 1" @click="go(1)" /></template>
+  <UModal :open="!!a" :title="a?.name || ''" :fullscreen="mobile" :ui="{ content: 'work-detail sm:max-w-3xl', title: 'pe-10', footer: 'justify-center gap-3 py-2' }" @update:open="v => { if (!v) emit('close') }">
+    <template v-if="a && nav" #footer><DetailNav v-bind="nav" @step="go" /></template>
     <template #body>
       <div v-if="a" ref="dBody" class="actor">
         <div class="head">
@@ -291,7 +292,7 @@ onMounted(() => window.addEventListener('keydown', onKey)); onUnmounted(() => wi
               <dt>{{ row.t }}</dt>
               <dd class="flex flex-wrap gap-1">
                 <span v-for="n in row.list" :key="n" class="inline-flex items-center gap-0.5">
-                  <UButton size="sm" :color="(nameBtn(n).color as any)" :variant="(nameBtn(n).variant as any)" :title="`${nameBtn(n).title} · 누르면 복사`" @click="copyName(n)"><span v-for="(d, i) in (nameBtn(n).dots as string[])" :key="i" class="ndot" :style="{ background: d }" />{{ n }}</UButton>
+                  <UButton class="detail-label" size="sm" :color="(nameBtn(n).color as any)" :variant="(nameBtn(n).variant as any)" :title="`${nameBtn(n).title} · 누르면 복사`" @click="copyName(n)"><span v-for="(d, i) in (nameBtn(n).dots as string[])" :key="i" class="ndot" :style="{ background: d }" />{{ n }}</UButton>
                   <button v-if="editing && n !== a.name" type="button" class="nb" title="대표 이름으로" @click="patch({ name: n })">★</button>
                   <button v-if="editing && a.names.length > 1" type="button" class="nb" title="새 배우로 떼기" @click="split(n)">✂</button>
                 </span>

@@ -22,9 +22,9 @@ onMounted(async () => {
 </script>
 <template>
     <div class="flex flex-wrap gap-2">
-      <UButton v-for="s in slots" :key="s.id" :title="s.path" :aria-pressed="s.id === selected?.id"
+      <UButton class="detail-action" v-for="s in slots" :key="s.id" :title="s.path" :aria-pressed="s.id === selected?.id"
         :disabled="!!busy" :variant="s.id === selected?.id ? 'solid' : 'soft'" @click="emit('choose', s)">{{ s.name }}</UButton>
-      <UButton :variant="selected === temporary ? 'solid' : 'soft'" :disabled="!!busy" @click="emit('choose', temporary)">임시 경로</UButton>
+      <UButton class="detail-action" :variant="selected === temporary ? 'solid' : 'soft'" :disabled="!!busy" @click="emit('choose', temporary)">임시 경로</UButton>
     </div>
     <template v-if="selected === temporary">
       <USelect v-if="recent.length" :items="recent" :model-value="recent.includes(temporary.path) ? temporary.path : undefined"

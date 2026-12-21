@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DetailNav from './DetailNav.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
 // FC2 작품 상세창(docs/fc2-detail-split-plan.md): 라이브러리·DB 보기·설정 › DB 배우 탭 공용. 재생 창·편집 창 포함
 import WorkScreenshots from './WorkScreenshots.vue'
@@ -208,14 +209,14 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
 <template>
   <div class="contents">
     <WorkDetailModal :open="!!g" :title="shownTitle(g)" @update:open="v => { if (!v) emit('close') }">
-      <template v-if="g && nav" #footer><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-left" aria-label="이전 작품" :disabled="nav.index <= 0 || !!dBusy" @click="go(-1)" /><span class="text-sm text-muted">{{ nav.index + 1 }} / {{ nav.total.toLocaleString() }}</span><UButton size="sm" variant="soft" color="neutral" icon="i-lucide-chevron-right" aria-label="다음 작품" :disabled="nav.index >= nav.total - 1 || !!dBusy" @click="go(1)" /></template>
+      <template v-if="g && nav" #footer><DetailNav v-bind="nav" :busy="!!dBusy" @step="go" /></template>
       <template #body>
         <div v-if="g" ref="dBody" class="fc2-g">
           <div class="side">
           <img v-if="g.thumb" :src="thumbSrc ? thumbSrc(g.thumb) : g.thumb" alt="" referrerpolicy="no-referrer" @load="(e: Event) => { (e.target as HTMLImageElement).style.visibility = ''; onThumb() }" @error="(e: Event) => ((e.target as HTMLImageElement).style.visibility = 'hidden')" />
           <div class="play-row">
-            <UButton v-if="g.files.length === 1" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>
-            <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(g)" :key="p.file.id" icon="i-lucide-play" :title="name(p.file.path)" @click="play(g, p.file)">{{ p.label }}</UButton></template>
+            <UButton v-if="g.files.length === 1" class="detail-action" icon="i-lucide-play" @click="play(g, g.files[0])">재생</UButton>
+            <template v-else><span class="text-muted">재생</span><UButton v-for="p in parts(g)" :key="p.file.id" class="detail-action" icon="i-lucide-play" :title="name(p.file.path)" @click="play(g, p.file)">{{ p.label }}</UButton></template>
           </div>
             <dl class="mini">
               <template v-if="g.info?.item"><dt>별점</dt><dd><StarRating :model-value="ratingOf(g)" label="별점" @update:model-value="v => rate(g, v)" /></dd></template>
@@ -227,10 +228,10 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
             <template v-if="g.code"><dt>품번</dt><dd>{{ codeLabel(g) }} <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-copy" aria-label="품번 복사" @click="copy(g.code, '품번')" /></dd></template>
             <template v-for="r in rows" :key="r[0]"><dt>{{ r[0] }}</dt><dd>{{ r[1] }}</dd></template>
             <template v-if="g.info?.fc2?.seller"><dt>판매자</dt><dd class="tag-list"><UButton v-for="n in [g.info.fc2.seller.name, ...(g.info.fc2.sellerAlt || []).map(a => a.name)]" :key="n" size="xs" v-bind="sb(g, 'seller', n)" @contextmenu.prevent="srcToast(g, 'seller', n)" @click="pick('sellers', n)"><span v-for="(c, i) in dots(g, 'seller', n)" :key="i" class="src-dot" :style="{ background: c }" />{{ n }}</UButton><span v-if="g.info.fc2.sellerAlt?.length" class="text-xs text-muted">(첫 이름이 대표, 나머지는 다른 출처 이름)</span></dd></template>
-            <template v-if="g.info?.fc2?.actors?.length"><dt>출연자</dt><dd><UButton v-for="a in g.info.fc2.actors" :key="a.name" size="xs" v-bind="sb(g, 'actors', a.name)" @contextmenu.prevent="srcToast(g, 'actors', a.name)" @click="openActor(a.name)"><span v-for="(c, i) in dots(g, 'actors', a.name)" :key="i" class="src-dot" :style="{ background: c }" /><template v-if="aLabel(a.name).warn">⚠ </template>{{ aLabel(a.name).name }}<small v-if="aLabel(a.name).orig" class="opacity-70">({{ aLabel(a.name).orig }})</small></UButton></dd></template>
+            <template v-if="g.info?.fc2?.actors?.length"><dt>출연자</dt><dd class="detail-labels actors"><UButton v-for="a in g.info.fc2.actors" :key="a.name" size="xs" v-bind="sb(g, 'actors', a.name)" @contextmenu.prevent="srcToast(g, 'actors', a.name)" @click="openActor(a.name)"><span v-for="(c, i) in dots(g, 'actors', a.name)" :key="i" class="src-dot" :style="{ background: c }" /><template v-if="aLabel(a.name).warn">⚠ </template>{{ aLabel(a.name).name }}<small v-if="aLabel(a.name).orig" class="opacity-70">({{ aLabel(a.name).orig }})</small></UButton></dd></template>
             <template v-else-if="g.info?.fc2?.actorsHidden"><dt>출연자</dt><dd class="flex flex-wrap items-center gap-2"><span class="text-sm text-warning">paipancon에서 가려져 아직 못 읽음</span><UButton size="xs" variant="soft" icon="i-lucide-refresh-cw" :loading="dBusy === 'pp'" :disabled="!!dBusy" @click="ppActors()">paipancon에서 다시 불러오기</UButton></dd></template>
+            <template v-if="tagsOf(g).length"><dt>태그</dt><dd class="tag-list"><UButton v-for="t in tagsOf(g)" :key="t" size="xs" v-bind="tb(g, t)" @contextmenu.prevent="toast.add({ title: t, description: tagSrc(g.info?.item, t)?.title || '출처 기록 없음' })" @click="pick('tags', t)"><span v-for="(c, i) in tagSrc(g.info?.item, t)?.dots || []" :key="i" class="src-dot" :style="{ background: c }" />{{ t }}</UButton></dd></template>
             <template v-if="g.site !== 'fc2'">
-              <template v-if="tagsOf(g).length"><dt>태그</dt><dd class="tag-list"><UButton v-for="t in tagsOf(g)" :key="t" size="xs" v-bind="tb(g, t)" @contextmenu.prevent="toast.add({ title: t, description: tagSrc(g.info?.item, t)?.title || '출처 기록 없음' })" @click="pick('tags', t)"><span v-for="(c, i) in tagSrc(g.info?.item, t)?.dots || []" :key="i" class="src-dot" :style="{ background: c }" />{{ t }}</UButton></dd></template>
               <template v-for="m in [g.info?.meta]" :key="'m'">
                 <template v-if="m && !m.missing && !m.error">
                   <template v-if="m.label"><dt>레이블</dt><dd><UButton size="xs" variant="link" @click="pick('labels', m.label)">{{ m.label }}</UButton><span v-if="m.maker && m.maker !== m.label" class="text-muted"> ({{ m.maker }})</span></dd></template>
@@ -240,7 +241,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
                   <template v-if="m.series"><dt>시리즈</dt><dd>{{ m.series }}</dd></template>
                   <template v-if="m.date"><dt>판매일</dt><dd>{{ m.date }}</dd></template>
                   <template v-if="m.duration"><dt>수록 시간</dt><dd>{{ fmtDuration(m.duration) }}</dd></template>
-                  <template v-if="m.actors?.length"><dt>출연자</dt><dd><UButton v-for="a in m.actors" :key="a" size="xs" variant="link" @click="openActor(a)"><template v-if="aLabel(a).warn">⚠ </template>{{ aLabel(a).name }}<small v-if="aLabel(a).orig" class="opacity-70">({{ aLabel(a).orig }})</small></UButton></dd></template>
+                  <template v-if="m.actors?.length"><dt>출연자</dt><dd class="detail-labels actors"><UButton v-for="a in m.actors" :key="a" size="xs" variant="link" @click="openActor(a)"><template v-if="aLabel(a).warn">⚠ </template>{{ aLabel(a).name }}<small v-if="aLabel(a).orig" class="opacity-70">({{ aLabel(a).orig }})</small></UButton></dd></template>
                   <template v-if="m.provider"><dt>정보 출처</dt><dd>{{ m.provider }} (MetaTube)</dd></template>
                   <template v-if="m.homepage && /^https?:\/\//.test(m.homepage)"><dt>주소</dt><dd><a :href="m.homepage" target="_blank" rel="noreferrer noopener">{{ m.provider }}</a></dd></template>
                 </template>

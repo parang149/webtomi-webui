@@ -1,4 +1,5 @@
 import './index.css'
+import './detail.css'
 import { createApp } from 'vue'
 import ui from '@nuxt/ui/vue-plugin'
 import AuthGate from './AuthGate.vue'

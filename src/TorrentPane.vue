@@ -6,6 +6,7 @@ import NyaaProgress from './NyaaProgress.vue'
 
 import TapsPane from './TapsPane.vue'
 
+const detailKeys = ref<string[]>([])
 const detailKey = ref('')
 const items = ref<Transfer[]>()
 const error = ref('')
@@ -43,7 +44,7 @@ onUnmounted(() => off.forEach(stop => stop()))
 
 <template>
   <p v-if="error" role="alert">{{ error }}</p>
-  <NyaaProgress v-if="items" :items="items" summary @detail="detailKey = $event">
+  <NyaaProgress v-if="items" :items="items" summary @detail="(key, keys) => { detailKeys = keys; detailKey = key }">
     <div class="flex gap-2">
     <UButton size="sm" variant="soft" icon="i-lucide-import" :loading="discovering" :disabled="clearing" @click="discover">가져오기</UButton>
     <UButton size="sm" color="neutral" variant="soft" :loading="clearing"
@@ -51,5 +52,5 @@ onUnmounted(() => off.forEach(stop => stop()))
     </div>
   </NyaaProgress>
   <p v-else-if="!error">불러오는 중…</p>
-  <TapsPane v-if="detailKey" :key="detailKey" :detail-key="detailKey" @close="message => { detailKey = ''; error = message || '' }" />
+  <TapsPane v-if="detailKey" :key="detailKey" :detail-key="detailKey" :detail-keys="detailKeys" @select="detailKey = $event" @close="message => { detailKey = ''; error = message || '' }" />
 </template>

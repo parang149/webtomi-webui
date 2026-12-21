@@ -14,6 +14,7 @@ export type EhentaiGallery = {
 </script>
 
 <script setup lang="ts">
+import DetailNav from './DetailNav.vue'
 import { kindColor } from './type-colors'
 import CompareSelect from "./OptionSelect"
 import { notify } from './notifications'
@@ -278,6 +279,11 @@ async function search(cursor?: number, previous = false) {
   }
   if (!error.value && cursor !== undefined) await scrollToSearchResults(() => resultsStart.value)
 }
+const detailIndex = computed(() => result.value?.items.findIndex(i => i.id === props.detailItem?.id) ?? -1)
+function stepDetail(delta: number) {
+  const item = result.value?.items[detailIndex.value + delta]
+  if (item) emit('detail', item)
+}
 </script>
 
 <template>
@@ -329,11 +335,11 @@ async function search(cursor?: number, previous = false) {
       </nav>
     </template>
 
-    <UModal title="E-Hentai 작품 상세" :open="!!detailItem" :ui="{ content: 'sm:max-w-3xl' }" @update:open="open => { if (!open) emit('closeDetail') }">
+    <UModal :title="displayedDetail?.title || '작품 상세'" :open="!!detailItem" :ui="{ content: 'work-detail sm:max-w-3xl', footer: 'justify-center gap-3 py-2' }" @update:open="open => { if (!open) emit('closeDetail') }">
         <template #body><div class="gallery-detail">
           <template v-if="displayedDetail">
         
-        <GalleryDetail refreshable :refreshing="refreshing" @refresh="refreshDetail" :title="displayedDetail.title" :cover="localCovers?.get(`ehentai:${displayedDetail.id}`) ?? (displayedDetail.thumb ? ehentaiCover(displayedDetail.thumb) : '')" :kind="displayedDetail.category" :info="(detailMetadata.language || '언어 정보 없음') + (displayedDetail.pages ? ` · ${displayedDetail.pages}페이지` : '')" :rating="displayedDetail.rating" :id="displayedDetail.id" :fields="detailMetadata.fields.map(f => ({ name: f.label, values: f.values }))" :tags="detailMetadata.tags" :uploader="displayedDetail.uploader" :external-url="displayedDetail.url" external-label="E-Hentai에서 열기" :date="displayedDetail.posted ? `업로드 ${displayedDetail.posted}` : ''">
+        <GalleryDetail :key="displayedDetail.id" hide-title refreshable :refreshing="refreshing" @refresh="refreshDetail" :title="displayedDetail.title" :cover="localCovers?.get(`ehentai:${displayedDetail.id}`) ?? (displayedDetail.thumb ? ehentaiCover(displayedDetail.thumb) : '')" :kind="displayedDetail.category" :info="(detailMetadata.language || '언어 정보 없음') + (displayedDetail.pages ? ` · ${displayedDetail.pages}페이지` : '')" :rating="displayedDetail.rating" :id="displayedDetail.id" :fields="detailMetadata.fields.map(f => ({ name: f.label, values: f.values }))" :tags="detailMetadata.tags" :uploader="displayedDetail.uploader" :external-url="displayedDetail.url" external-label="E-Hentai에서 열기" :date="displayedDetail.posted ? `업로드 ${displayedDetail.posted}` : ''">
           <template #actions>
           <UButton v-if="!readerDetail" class="read-button" :disabled="opening" @click="openReader(displayedDetail)">{{ opening ? '여는 중…' : readLabel(displayedDetail) }}</UButton>
           <UButton variant="outline" color="neutral" :disabled="submittingDownload !== undefined || isDownloaded(displayedDetail.id) || isDownloading(displayedDetail.id)" @click="download(displayedDetail)">{{ downloadLabel(displayedDetail.id) }}</UButton>
@@ -344,6 +350,9 @@ async function search(cursor?: number, previous = false) {
       </template>
     
         </div></template>
+      <template v-if="!readerDetail && result && detailIndex >= 0" #footer>
+        <DetailNav :index="detailIndex" :total="result.items.length" @step="stepDetail" />
+      </template>
     </UModal>
   </section>
 </template>

@@ -77,7 +77,7 @@ async function download(hash: string) {
     <template v-else-if="transfer === null">
     <h3 class="font-semibold">다운로드</h3>
     <NyaaPath :busy="!!sending" :selected="selected" @choose="choose" />
-    <UButton v-if="hit && selected" :disabled="!selected.path.trim()" class="justify-self-start" icon="i-lucide-download" :loading="!!sending" @click="download(hit.hash)">다운로드</UButton>
+    <UButton v-if="hit && selected" :disabled="!selected.path.trim()" class="detail-action justify-self-start" icon="i-lucide-download" :loading="!!sending" @click="download(hit.hash)">다운로드</UButton>
     <p v-if="loading" role="status">Sukebei 검색 중…</p>
     <p v-if="error" role="alert" class="text-error">{{ error }}</p>
     <template v-if="results">
@@ -89,7 +89,7 @@ async function download(hash: string) {
         <p class="break-all" :class="titleColor(item)">{{ item.title }}</p>
         <div class="mt-1 flex flex-wrap gap-2 items-center text-xs text-muted">
           <span>{{ item.size }}</span><span class="text-success">시드 {{ item.seeds }}</span><span>리치 {{ item.peers }}</span>
-          <UButton class="ml-auto" size="sm" :loading="sending === item.hash" :disabled="!!sending || !selected?.path.trim()" @click="download(item.hash)">받기</UButton>
+          <UButton class="detail-action ml-auto" size="sm" :loading="sending === item.hash" :disabled="!!sending || !selected?.path.trim()" @click="download(item.hash)">받기</UButton>
         </div>
       </div>
     </template>

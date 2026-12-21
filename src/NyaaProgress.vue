@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import type { Transfer } from './nyaa'
 
 const props = defineProps<{ items: Transfer[]; summary?: boolean }>()
-const emit = defineEmits<{ detail: [key: string] }>()
+const emit = defineEmits<{ detail: [key: string, keys: string[]] }>()
 const states: Record<string, string> = {
   downloading: '받는 중', forcedDL: '강제 받기', metaDL: '정보 받는 중', forcedMetaDL: '정보 받는 중',
   stalledDL: '연결 대기', queuedDL: '대기', pausedDL: '일시 정지', stoppedDL: '정지',
@@ -86,7 +86,7 @@ const ui = {
     <template #key-cell="{ row }">
       <span v-if="row.original.key.startsWith('nyaa:')" class="text-muted" :title="row.original.key">품번 없음 · {{ row.original.key.slice(5, 13) }}</span>
       <button v-else-if="summary" type="button" class="cursor-pointer text-primary hover:underline"
-        :aria-label="row.original.key + ' 상세 보기'" @click="emit('detail', row.original.key)">{{ row.original.key }}</button>
+        :aria-label="row.original.key + ' 상세 보기'" @click="emit('detail', row.original.key, rows.map(t => t.key).filter(key => !key.startsWith('nyaa:')))">{{ row.original.key }}</button>
       <span v-else>{{ row.original.key }}</span>
     </template>
     <template #progress-cell="{ row: { original: t } }">

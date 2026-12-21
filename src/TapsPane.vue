@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DetailNav from './DetailNav.vue'
 // TAPS: 확장 관리 화면 보관함 탭과 같은 배치 (개수 칸·상태 탭·검색/출처/정렬·선택·⋮ 메뉴·50개씩 쪽)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SortSelect from './SortSelect.vue'
@@ -17,8 +18,8 @@ import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, ratingOk, loadMin } from './rating-filter'
 import FacetBar, { emptyFacet, facetOf, facetOk, type Facet } from './FacetBar.vue'
 
-const props = defineProps<{ detailKey?: string }>()
-const emit = defineEmits<{ close: [message?: string] }>()
+const props = defineProps<{ detailKey?: string; detailKeys?: string[] }>()
+const emit = defineEmits<{ close: [message?: string]; select: [key: string] }>()
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '확인 중', done: '완료' }
@@ -212,6 +213,16 @@ function imageOf(item: VaultItem) {
   return stamp ? `/api/thumb/${encodeURIComponent(item.codeKey!)}?t=${stamp}` : thumbOf(item)
 }
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
+const detailIndex = computed(() => props.detailKey
+  ? props.detailKeys?.indexOf(props.detailKey) ?? -1
+  : shown.value.findIndex(i => i.id === detail.value?.id))
+function stepDetail(delta: number) {
+  const index = detailIndex.value + delta
+  if (props.detailKey) {
+    const key = props.detailKeys?.[index]
+    if (key) emit('select', key)
+  } else if (shown.value[index]) showDetail(shown.value[index])
+}
 function searchFor(name: string) { detail.value = null; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
 const codeInput = ref('')
 const detailOpen = computed({ get: () => !!detail.value, set: v => { if (!v) detail.value = null } })
@@ -362,7 +373,7 @@ onBeforeUnmount(() => { offVault(); offSync() })
     </template>
     <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
       <template #body>
-        <div v-if="detail" class="fc2-g">
+        <div v-if="detail" :key="detail.id" class="fc2-g">
           <WorkSummary :item="detail" :image="imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
             <template #side>
             <div class="flex flex-wrap gap-2">
@@ -380,6 +391,9 @@ onBeforeUnmount(() => { offVault(); offSync() })
           <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
           <p v-else-if="!detail.deletedAt" class="text-muted">다운로드하려면 편집에서 품번을 입력하세요.</p>
         </div>
+      </template>
+      <template v-if="detailIndex >= 0" #footer>
+        <DetailNav :index="detailIndex" :total="detailKeys?.length ?? shown.length" @step="stepDetail" />
       </template>
     </WorkDetailModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />

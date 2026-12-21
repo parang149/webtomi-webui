@@ -104,6 +104,13 @@ function restoreScroll(position: number) {
 }
 function navigate(next: Omit<Screen, 'key'>, position = window.scrollY) {
   if (backing) return
+  // 목록 안에서 작품을 넘겨도 뒤로 가기는 목록으로 한 번만 이동한다.
+  if ((next.remote && screen.value.remote) || (next.ehentai && screen.value.ehentai)) {
+    const entry = { ...next, key: screen.value.key }
+    history.replaceState({ ...history.state, hitomiScreen: JSON.parse(JSON.stringify(entry)) }, '')
+    screen.value = entry
+    return
+  }
   if (!history.state?.hitomiScreen) history.replaceState({ ...history.state, hitomiScreen: screen.value }, '')
   positions.set(screen.value.key, window.scrollY)
   const entry = { ...next, key: newKey() }

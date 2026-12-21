@@ -28,7 +28,7 @@ function close() {
 </script>
 
 <template>
-  <UButton v-if="files.length" icon="i-lucide-play" variant="soft" @click.stop="playing = files[0]">재생</UButton>
+  <UButton v-if="files.length" class="detail-action" icon="i-lucide-play" variant="soft" @click.stop="playing = files[0]">재생</UButton>
   <UButton v-else icon="i-lucide-refresh-cw" variant="soft" color="neutral" :loading="busy" @click.stop="load">{{ busy ? '영상 확인 중' : '영상 다시 찾기' }}</UButton>
   <p v-if="error" class="text-xs text-muted w-full" role="status">{{ error }}</p>
   <UModal v-if="playing" :open="true" :title="playing?.name || '영상 재생'"

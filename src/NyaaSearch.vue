@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DetailNav from './DetailNav.vue'
 import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
 import { nyaa, titleColor, type SearchHit } from './nyaa'
 import { loadTaps, type VaultItem } from './vault-client'
@@ -448,11 +449,7 @@ watch(selected, (hit, _, cleanup) => {
           <NyaaDownload ref="download" :key="selected.hash" :code-key="selected.key" :hit="selected" />
         </div>
       </template>
-      <template #footer>
-        <UButton variant="soft" icon="i-lucide-chevron-left" @click="move(-1)">이전</UButton>
-        <span class="text-sm tabular-nums">{{ index + 1 }} / {{ results?.length }}</span>
-        <UButton variant="soft" trailing-icon="i-lucide-chevron-right" @click="move(1)">다음</UButton>
-      </template>
+      <template #footer><DetailNav :index="index" :total="results?.length ?? 0" @step="move" /></template>
     </WorkDetailModal>
   </section>
 </template>

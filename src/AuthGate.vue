@@ -43,7 +43,21 @@ const settingsTitle = ref<HTMLHeadingElement>()
 const settingsButton = ref<HTMLButtonElement>()
 let appScroll = 0
 const currentPassword=ref(''), newPassword=ref(''), confirmPassword=ref('')
-const settingsTabs = [{ key: 'security', label: '접속·보안' }, { key: 'network', label: '네트워크' }, { key: 'reddit', label: 'Reddit' }, { key: 'nyaa', label: 'Nyaa' }, { key: 'api', label: 'API' }, { key: 'download', label: '다운로드' }, { key: 'library', label: '라이브러리' }, { key: 'trash', label: '휴지통' }, { key: 'fc2', label: 'FC2' }, { key: 'db', label: 'DB' }, { key: 'logs', label: '로그' }, { key: 'cache', label: '온라인 읽기' }, { key: 'search', label: '검색' }, { key: 'debug', label: '디버그' }, { key: 'about', label: '정보' }] as const
+const themes = [
+  ['emerald', '에메랄드', 'bg-emerald-400'], ['blue', '블루', 'bg-blue-400'],
+  ['violet', '바이올렛', 'bg-violet-400'], ['rose', '로즈', 'bg-rose-400'], ['amber', '앰버', 'bg-amber-400']
+] as const
+const appConfig = useAppConfig()
+function applyTheme(color: string) {
+  appConfig.ui.colors.primary = themes.find(([id]) => id === color)?.[0] ?? 'emerald'
+}
+applyTheme(localStorage.getItem('webui-theme') || '')
+function chooseTheme(color: string) {
+  applyTheme(color)
+  localStorage.setItem('webui-theme', color)
+}
+
+const settingsTabs = [{ key: 'theme', label: '테마' }, { key: 'security', label: '접속·보안' }, { key: 'network', label: '네트워크' }, { key: 'reddit', label: 'Reddit' }, { key: 'nyaa', label: 'Nyaa' }, { key: 'api', label: 'API' }, { key: 'download', label: '다운로드' }, { key: 'library', label: '라이브러리' }, { key: 'trash', label: '휴지통' }, { key: 'fc2', label: 'FC2' }, { key: 'db', label: 'DB' }, { key: 'logs', label: '로그' }, { key: 'cache', label: '온라인 읽기' }, { key: 'search', label: '검색' }, { key: 'debug', label: '디버그' }, { key: 'about', label: '정보' }] as const
 const section = ref<typeof settingsTabs[number]['key']>('security')
 watch(section, k => { if (settingsOpen.value && !(k === 'db' && location.hash.startsWith('#settings/db'))) history.replaceState(history.state, '', `#settings/${k}`) })
 let loading=false
@@ -195,7 +209,15 @@ onUnmounted(()=>{window.removeEventListener('popstate',syncScreen);window.remove
         <UTabs orientation="vertical" class="settings-tabs" :ui="{ list: 'w-full max-sm:grid max-sm:grid-cols-2', indicator: 'max-sm:hidden', trigger: 'max-sm:justify-center max-sm:data-[state=active]:bg-primary max-sm:data-[state=active]:text-inverted' }" aria-label="설정 항목" :content="false" :items="settingsTabs.map(tab => ({ label: tab.label, value: tab.key }))" :model-value="section" @update:model-value="value => { const tab = settingsTabs.find(tab => tab.key === value); if (tab) section = tab.key }" />
         <div :key="section" class="settings-content" role="region" aria-labelledby="settings-section-title">
           <h2 id="settings-section-title">{{ settingsTabs.find(tab => tab.key === section)?.label }}</h2>
-          <RedditSettings v-if="section === 'reddit'" />
+          <div v-if="section === 'theme'" class="flex flex-wrap gap-3">
+            <UButton v-for="[id, label, swatch] in themes" :key="id" color="neutral"
+              :variant="appConfig.ui.colors.primary === id ? 'subtle' : 'outline'"
+              :aria-pressed="appConfig.ui.colors.primary === id" @click="chooseTheme(id)">
+              <span class="size-4 rounded-full" :class="swatch" />{{ label }}
+              <UIcon v-if="appConfig.ui.colors.primary === id" name="i-lucide-check" class="text-primary" />
+            </UButton>
+          </div>
+          <RedditSettings v-else-if="section === 'reddit'" />
           <NyaaSettings v-else-if="section === 'nyaa'" />
           <Fc2Settings v-else-if="section === 'fc2'" />
           <DbSettings v-else-if="section === 'db'" />
