@@ -4,7 +4,7 @@ import { onMounted, ref } from 'vue'
 import FolderRow from './FolderRow.vue'
 import PreviewUsage from './PreviewUsage.vue'
 const dir = ref(''), defaultDir = ref(''), quality = ref('720'), autoDelete = ref('off'), autoPlay = ref(false), count = ref(0), size = ref(0)
-const limitGb = ref(100), savedLimit = ref(100), keepDays = ref(0), keepHold = ref(false)
+const limitGb = ref(100), savedLimit = ref(100), keepDays = ref(0), keepHold = ref(false), parallel = ref(2), workPages = ref(1)
 const confirm = ref(false)
 const toast = useToast()
 const QUALITY = [{ label: '원본(가장 높은 화질)', value: 'src' }, { label: '1080p', value: '1080' }, { label: '720p', value: '720' }, { label: '480p', value: '480' }]
@@ -13,7 +13,7 @@ function fill(d: any) {
   if (!d) return
   dir.value = d.settings?.dir ?? ''; defaultDir.value = d.defaultDir ?? ''; quality.value = d.settings?.quality ?? '720'
   autoDelete.value = d.settings?.autoDelete ?? 'off'; autoPlay.value = !!d.settings?.autoPlay; count.value = d.count ?? 0; size.value = d.size ?? 0
-  limitGb.value = savedLimit.value = d.limitGb ?? 100; keepDays.value = d.settings?.keepDays ?? 0; keepHold.value = !!d.settings?.keepHold
+  limitGb.value = savedLimit.value = d.limitGb ?? 100; keepDays.value = d.settings?.keepDays ?? 0; keepHold.value = !!d.settings?.keepHold; parallel.value = d.parallel ?? 2; workPages.value = d.workPages ?? 1
 }
 onMounted(async () => fill(await fetch('/api/preview').then(r => r.ok ? r.json() : null).catch(() => null)))
 async function listDirs(path: string) {
@@ -22,7 +22,7 @@ async function listDirs(path: string) {
   return r.json()
 }
 async function save() {
-  const r = await fetch('/api/preview/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir: dir.value, quality: quality.value, autoDelete: autoDelete.value, autoPlay: autoPlay.value, limitGb: limitGb.value ?? 100, keepDays: keepDays.value ?? 0, keepHold: keepHold.value }) }).catch(() => null)
+  const r = await fetch('/api/preview/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir: dir.value, quality: quality.value, autoDelete: autoDelete.value, autoPlay: autoPlay.value, limitGb: limitGb.value ?? 100, keepDays: keepDays.value ?? 0, keepHold: keepHold.value, parallel: parallel.value ?? 2, workPages: workPages.value ?? 1 }) }).catch(() => null)
   const d = await r?.json().catch(() => null)
   if (!r?.ok) { toast.add({ title: d?.error || '저장하지 못했습니다', color: 'error' }); return }
   fill(d); toast.add({ title: '저장했습니다', color: 'success' })
@@ -45,6 +45,10 @@ async function purge() {
       <FolderRow path-only :path="dir" :busy="false" :browse="listDirs" @update:path="dir = $event" />
     </UFormField>
     <UFormField label="화질"><USelect v-model="quality" :items="QUALITY" class="w-full sm:w-72" /></UFormField>
+    <div class="flex flex-wrap gap-3">
+      <UFormField label="동시에 받는 개수" help="1~5개 · 2~3개 권장"><UInputNumber v-model="parallel" :min="1" :max="5" class="w-36" /></UFormField>
+      <UFormField label="작업 모드에서 미리 받을 페이지" help="1페이지 = 50개"><UInputNumber v-model="workPages" :min="1" :max="10" class="w-36" /></UFormField>
+    </div>
     <USwitch v-model="autoPlay" label="TAPS 작업 모드에서 프리뷰 바로 재생" />
     <UFormField label="본편이 들어오면 프리뷰 자동 삭제" help="TAPS 작업 모드 중에는 자동 삭제하지 않습니다."><USelect v-model="autoDelete" :items="AUTO" class="w-full sm:w-96" /></UFormField>
     <div class="flex flex-wrap gap-3">

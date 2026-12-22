@@ -262,7 +262,7 @@ function searchFor(name: string) { detail.value = null; view.value = 'all'; sour
 const codeInput = ref('')
 const detailOpen = computed({ get: () => !!detail.value, set: v => { if (!v) detail.value = null } })
 const showDetail = (item: VaultItem) => { detail.value = item; codeInput.value = item.codeManual || '' }
-// Pass = 받지 않고 완료, 보류 = 보류 상태. 누르면 다음 작품
+// 넘기기(다운로드가 등록됐으면 '완료'로 보임) = 완료 상태, 보류 = 보류 상태. 누르면 다음 작품
 async function mark(kind: 'done' | 'hold') {
   const it = detail.value; if (!it) return
   if (work.value) return workMark(kind)
@@ -270,7 +270,7 @@ async function mark(kind: 'done' | 'hold') {
   stepDetail(1)
 }
 
-// 작업 모드(미확인만, 상세창에서): 켜면 1쪽 작품 프리뷰를 받고, 처리할 때마다 다음 작품 하나를 더 받음.
+// 작업 모드(미확인만, 상세창에서): 켜면 설정한 쪽 수(workPages)만큼 프리뷰를 받고, 처리할 때마다 다음 작품 하나를 더 받음.
 // 완료한 작품 프리뷰는 두 작품 지나면 지우고(바로 앞은 [이전]으로 다시 보게 남김), 보류는 남김
 type WorkRef = { id: string; code?: string | null; codeKey?: string | null }
 const work = ref(false)
@@ -298,7 +298,8 @@ async function startWork() {
     const list = d.ids || []
     if (!list.length) { toast.add({ title: '작업할 미확인 작품이 없습니다', color: 'warning' }); return }
     workList.value = list; workPos.value = 0; workMax = 0; workKind.clear()
-    const first = list.slice(0, PER_PAGE); queuedTo = first.length - 1
+    const ahead = await fetch('/api/preview').then(r => r.ok ? r.json() : null).then(p => Number(p?.workPages) || 1).catch(() => 1)
+    const first = list.slice(0, PER_PAGE * ahead); queuedTo = first.length - 1
     work.value = true; void heartbeat(true); clearInterval(beat); beat = setInterval(() => void heartbeat(true), 60_000)
     void queuePreviews(first, true)
     await workShow(0)
@@ -486,12 +487,12 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
     <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
       <template #body>
         <div v-if="detail" :key="detail.id" class="fc2-g">
-          <!-- 작업 모드: 썸네일 자리에 프리뷰(재생 전엔 썸네일), 바로 아래 다운로드·Pass/보류 -->
+          <!-- 작업 모드: 썸네일 자리에 프리뷰(재생 전엔 썸네일), 바로 아래 다운로드·넘기기/보류 -->
           <template v-if="work">
             <PreviewInline v-if="detail.codeKey" :key="'w' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" :poster="imageOf(detail)" />
             <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
             <div class="grid grid-cols-2 gap-2">
-              <UButton size="lg" block icon="i-lucide-check" color="success" variant="solid" @click="mark('done')">Pass (완료)</UButton>
+              <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" @click="mark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
               <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="mark('hold')">보류</UButton>
             </div>
           </template>
@@ -511,7 +512,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
               :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
           </div>
           <div v-if="!work && !detail.deletedAt" class="grid grid-cols-2 gap-2">
-            <UButton size="lg" block icon="i-lucide-check" color="success" variant="solid" @click="mark('done')">Pass (완료)</UButton>
+            <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" @click="mark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
             <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="mark('hold')">보류</UButton>
           </div>
           <NyaaDownload ref="download" v-if="!work && detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
