@@ -4,9 +4,12 @@ const hms = (d?: number) => { if (!d) return ''; const s = Math.round(d); return
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import PreviewModal from './PreviewModal.vue'
+import PreviewUsage from './PreviewUsage.vue'
 type Item = { code: string; key: string; status: 'waiting' | 'running' | 'done' | 'error'; pct?: number; bytes?: number; size?: number; source?: string; quality?: string; duration?: number; message?: string | null; at?: number; doneAt?: number }
 const items = ref<Item[]>([])
 const paused = ref(false)
+const size = ref(0), limit = ref(0), blocked = ref('')
+const fill = (d: any) => { items.value = d.items ?? []; paused.value = !!d.paused; size.value = d.size ?? 0; limit.value = d.limitGb ?? 0; blocked.value = d.blocked ?? '' }
 const playing = ref<Item>()
 const toast = useToast()
 const mb = (n?: number) => n ? `${(n / 1048576).toFixed(0)}MB` : ''
@@ -15,13 +18,13 @@ const sorted = computed(() => [...items.value].sort((a, b) => ORDER[a.status] - 
 const waitNo = (it: Item) => items.value.filter(x => x.status === 'waiting').indexOf(it) + 1
 async function load() {
   const d = await fetch('/api/preview').then(r => r.ok ? r.json() : null).catch(() => null)
-  if (d) { items.value = d.items ?? []; paused.value = !!d.paused }
+  if (d) fill(d)
 }
 async function call(path: string, method = 'POST') {
   const r = await fetch(path, { method }).catch(() => null)
   if (!r?.ok) { toast.add({ title: (await r?.json().catch(() => null))?.error || '실패했습니다', color: 'error' }); return }
   const d = await r.json().catch(() => null)
-  if (d?.items) { items.value = d.items; paused.value = !!d.paused }
+  if (d?.items) fill(d)
 }
 const act = (it: Item, a: string) => call(`/api/preview/queue/${encodeURIComponent(it.key)}/${a}`)
 let off = () => {}
@@ -35,8 +38,10 @@ onUnmounted(() => off())
       <UButton v-if="paused" icon="i-lucide-play" @click="call('/api/preview/run')">시작</UButton>
       <UButton v-else variant="soft" color="neutral" icon="i-lucide-pause" @click="call('/api/preview/pause')">모두 멈춤</UButton>
       <UButton variant="soft" color="neutral" icon="i-lucide-trash-2" @click="call('/api/preview/queue', 'DELETE')">완료·실패 기록 지우기</UButton>
-      <span class="text-sm text-muted">{{ paused ? '일시정지' : '진행 중' }} · 대기 {{ items.filter(i => i.status === 'waiting').length }}개</span>
+      <span class="text-sm text-muted">{{ paused ? '일시정지' : blocked ? '자리 없음' : '진행 중' }} · 대기 {{ items.filter(i => i.status === 'waiting').length }}개</span>
     </div>
+    <PreviewUsage :size="size" :limit="limit" />
+    <UAlert v-if="blocked && !paused" color="warning" variant="soft" icon="i-lucide-circle-alert" :description="blocked" />
     <p v-if="!items.length" class="text-muted">받을 프리뷰가 없습니다. 본편이 없는 작품의 상세창에서 [프리뷰 다운로드]를 누르세요.</p>
     <UCard v-for="it in sorted" :key="it.key" :ui="{ body: 'p-3 sm:p-3 grid gap-2' }">
       <div class="flex items-center gap-2 [&>*]:shrink-0">

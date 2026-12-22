@@ -278,11 +278,12 @@ const workList = ref<WorkRef[]>([])
 const workPos = ref(0)
 let workMax = 0, queuedTo = -1, beat: ReturnType<typeof setInterval> | undefined
 const workKind = new Map<string, 'done' | 'hold'>()
-const heartbeat = (on: boolean) => fetch('/api/preview/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null)
-async function queuePreviews(list: WorkRef[]) {
+const heartbeat = (on: boolean) => fetch('/api/preview/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on, keys: on ? [workList.value[workPos.value]?.codeKey, workList.value[workPos.value - 1]?.codeKey].filter(Boolean) : [] }) }).catch(() => null)
+// first: 작업 모드 시작. 서버가 새 목록에 없는 이전 작업 모드 프리뷰를 지우고 받음
+async function queuePreviews(list: WorkRef[], first = false) {
   const items = list.filter(x => x.codeKey).map(x => ({ code: x.code || x.codeKey, key: x.codeKey }))
   if (!items.length) return
-  const r = await fetch('/api/preview/queue-many', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }) }).then(r => r.json()).catch(() => null)
+  const r = await fetch(first ? '/api/preview/work-start' : '/api/preview/queue-many', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items, work: true }) }).then(r => r.json()).catch(() => null)
   if (r?.paused) await fetch('/api/preview/run', { method: 'POST' }).catch(() => null)
 }
 async function workShow(i: number) {
@@ -299,7 +300,7 @@ async function startWork() {
     workList.value = list; workPos.value = 0; workMax = 0; workKind.clear()
     const first = list.slice(0, PER_PAGE); queuedTo = first.length - 1
     work.value = true; void heartbeat(true); clearInterval(beat); beat = setInterval(() => void heartbeat(true), 60_000)
-    void queuePreviews(first)
+    void queuePreviews(first, true)
     await workShow(0)
   } catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
 }
@@ -316,11 +317,11 @@ async function workMark(kind: 'done' | 'hold') {
     if (workList.value[queuedTo + 1]) { queuedTo++; void queuePreviews([workList.value[queuedTo]!]) }
   }
   if (next >= workList.value.length) { toast.add({ title: '작업할 미확인 작품을 모두 처리했습니다', color: 'success' }); detail.value = null; stopWork(); return }
-  workPos.value = next
+  workPos.value = next; void heartbeat(true)
   await workShow(next)
 }
 // [이전]은 바로 앞 작품 하나까지만(그 프리뷰는 남아 있음)
-function workPrev() { if (workPos.value > 0 && workPos.value >= workMax) { workPos.value--; void workShow(workPos.value) } }
+function workPrev() { if (workPos.value > 0 && workPos.value >= workMax) { workPos.value--; void heartbeat(true); void workShow(workPos.value) } }
 watch(detail, v => { if (!v && work.value) stopWork() })
 onBeforeUnmount(() => { if (work.value) { clearInterval(beat); void heartbeat(false) } })
 const editorOpen = ref(false)
