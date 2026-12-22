@@ -5,23 +5,25 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SortSelect from './SortSelect.vue'
 import { editTaps, emptyTapsTrash, loadTaps, type VaultItem } from './vault-client'
 import { codeFields, titleOf, urlTitleOf, thumbOf, ppThumb } from './code'
+import { tapsTitle } from './fc2-groups'
 import ItemEditor from './ItemEditor.vue'
 import { buildSuggest } from './suggest'
 import WorkSummary from './WorkSummary.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
+import WorkScreenshots from './WorkScreenshots.vue'
 import PreviewInline from './PreviewInline.vue'
 import PreviewButton from './PreviewButton.vue'
 import PreviewMany from './PreviewMany.vue'
 import SupjavCollect from './SupjavCollect.vue'
 import NyaaDbJob from './NyaaDbJob.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
-import { onLive } from './live'
+import { coalesce, onLive } from './live'
 import NyaaDownload from './NyaaDownload.vue'
 import NyaaPlay from './NyaaPlay.vue'
 import StarRating from './StarRating.vue'
 import FilterFold from './FilterFold.vue'
 import { MIN_RATINGS, loadMin } from './rating-filter'
-import FacetBar, { emptyFacet, type Facet } from './FacetBar.vue'
+import FacetBar, { emptyFacet, type Facet, type Favorite } from './FacetBar.vue'
 
 const props = defineProps<{ detailKey?: string; detailKeys?: string[] }>()
 const emit = defineEmits<{ close: [message?: string]; select: [key: string] }>()
@@ -286,6 +288,51 @@ async function queuePreviews(list: WorkRef[], first = false) {
   const r = await fetch(first ? '/api/preview/work-start' : '/api/preview/queue-many', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items, work: true }) }).then(r => r.json()).catch(() => null)
   if (r?.paused) await fetch('/api/preview/run', { method: 'POST' }).catch(() => null)
 }
+// 화면에 보이는 제목(설정 › DB › DB설정 'TAPS 제목 앞 품번')
+const showTitle = (i?: VaultItem | null) => i ? tapsTitle(titleOf(i), i.code || i.codeKey) : ''
+// TAPS 즐겨찾기(태그·출연자, 라이브러리 FC2와 별개): 서버 vault.sqlite3 taps_fav
+const favs = ref<Favorite[]>([])
+const loadFavs = async () => { const r = await fetch('/api/taps/favorites').catch(() => null); if (r?.ok) favs.value = await r.json() }
+async function setFav(kind: Favorite['kind'], name: string, on: boolean) {
+  const r = await fetch('/api/taps/favorites', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind, name, on }) }).catch(() => null)
+  if (r?.ok) favs.value = await r.json()
+  else toast.add({ title: '즐겨찾기를 저장하지 못했습니다', color: 'error' })
+}
+void loadFavs()
+const offFavs = onLive('sync', () => void loadFavs())
+onBeforeUnmount(() => offFavs())
+// 보는 작품에 있는 즐겨찾기(출연자 먼저)
+const favHits = computed(() => {
+  const i = detail.value; if (!i) return []
+  const own = { actor: new Set([...(i.fc2?.actors || []).map(a => a.name), ...(i.meta?.actors || [])]), tag: new Set([...(i.tags || []), ...(i.fc2?.tags || []), ...(i.meta?.genres || [])]) }
+  return (['actor', 'tag'] as const).flatMap(k => favs.value.filter(f => f.kind === k && own[k].has(f.name)))
+})
+// 지금 작품 뒤로 이미 받아 둔 프리뷰 개수(작품을 넘기거나 받기 하나가 끝났을 때 다시 셈)
+const ready = ref<number>()
+const countReady = coalesce(async () => {
+  if (!work.value) return
+  const keys = workList.value.slice(workPos.value + 1, workPos.value + 1001).flatMap(x => x.codeKey ? [x.codeKey] : [])
+  const r = keys.length ? await fetch('/api/preview/have', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keys }) }).then(r => r.ok ? r.json() : null).catch(() => null) : { count: 0 }
+  if (r) ready.value = r.count
+})
+let doneSig = ''
+const offReady = onLive('preview', data => {
+  if (!work.value) return
+  const e = JSON.parse(data), sig = e.removed ?? (e.items ?? []).filter((i: any) => i.status === 'done').map((i: any) => i.key + i.doneAt).join()
+  if (sig !== doneSig) { doneSig = sig; void countReady() }
+})
+watch([work, workPos], ([on]) => { ready.value = on ? ready.value : undefined; void countReady() })
+onBeforeUnmount(() => offReady())
+// DB 정보·샘플 이미지 미리 받기(서버가 필요한 것만 하나씩)
+const queueDb = (list: WorkRef[], opt: { reset?: boolean; front?: boolean } = {}) => {
+  const keys = list.flatMap(x => x.codeKey ? [x.codeKey] : [])
+  if (keys.length) void fetch('/api/meta/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keys, ...opt }) }).catch(() => null)
+}
+const workRefresh = coalesce(async () => {
+  const id = detail.value?.id; if (!id) return
+  const it = (await getPage({ only: id })).items[0]
+  if (it && detail.value?.id === id) detail.value = it
+})
 async function workShow(i: number) {
   const r = workList.value[i]; if (!r) return
   const d = await getPage({ only: r.id })
@@ -301,7 +348,7 @@ async function startWork() {
     const ahead = await fetch('/api/preview').then(r => r.ok ? r.json() : null).then(p => Number(p?.workPages) || 1).catch(() => 1)
     const first = list.slice(0, PER_PAGE * ahead); queuedTo = first.length - 1
     work.value = true; void heartbeat(true); clearInterval(beat); beat = setInterval(() => void heartbeat(true), 60_000)
-    void queuePreviews(first, true)
+    void queuePreviews(first, true); queueDb(first, { reset: true })
     await workShow(0)
   } catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
 }
@@ -315,10 +362,11 @@ async function workMark(kind: 'done' | 'hold') {
     workMax = next
     const old = workList.value[next - 2]
     if (old?.codeKey && workKind.get(old.id) === 'done') void fetch(`/api/preview/item/${encodeURIComponent(old.codeKey)}`, { method: 'DELETE' }).catch(() => null)
-    if (workList.value[queuedTo + 1]) { queuedTo++; void queuePreviews([workList.value[queuedTo]!]) }
+    if (workList.value[queuedTo + 1]) { queuedTo++; void queuePreviews([workList.value[queuedTo]!]); queueDb([workList.value[queuedTo]!]) }
   }
   if (next >= workList.value.length) { toast.add({ title: '작업할 미확인 작품을 모두 처리했습니다', color: 'success' }); detail.value = null; stopWork(); return }
   workPos.value = next; void heartbeat(true)
+  queueDb([workList.value[next]!], { front: true })
   await workShow(next)
 }
 // [이전]은 바로 앞 작품 하나까지만(그 프리뷰는 남아 있음)
@@ -373,8 +421,10 @@ function menu(item: VaultItem) {
 }
 const sub = (i: VaultItem) => [STATUS[i.status], i.rating != null ? `★${i.rating}` : '', domain(i.url), i.supjav?.date, i.note ? '메모' : '', got(i) ? '받음' : '', i.files?.count ? '파일' : '', i.nyaa?.downloaded?.slot].filter(Boolean).join(' · ')
 
-const offVault = onLive('vault', () => void refresh())
-const offSync = onLive('sync', () => void refresh())
+// 작업 모드 중에는 보는 작품만 새로(목록은 끝날 때)
+const live = () => void (work.value ? workRefresh() : refresh())
+const offVault = onLive('vault', live)
+const offSync = onLive('sync', live)
 onMounted(() => { if (props.detailKey || !restore()) void refresh() })
 watch(() => props.detailKey, () => void refresh())
 onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value) saveCache() })
@@ -405,7 +455,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
         </USelect>
         <SortSelect v-model="sort" v-model:direction="sortDir" size="md" :options="SORTS" class="w-32" label="정렬" />
       </div>
-      <FacetBar v-model="facet" :counts="res?.facets" storage-key="taps-facet" />
+      <FacetBar v-model="facet" :counts="res?.facets" storage-key="taps-facet" :favorites="favs" :fav-kinds="['tag', 'actor']" @fav="setFav" />
     </FilterFold>
 
     <div class="flex flex-wrap items-center gap-1.5">
@@ -453,11 +503,11 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
         <button type="button" class="text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : detailMode ? showDetail(item) : open(item)">
           <img v-if="imageOf(item)" :src="imageOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
           <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
-          <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ titleOf(item) || '(제목 없음)' }}</span>
+          <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ showTitle(item) || '(제목 없음)' }}</span>
           <span v-if="item.rating != null" class="pointer-events-none absolute top-0 left-0 flex aspect-[320/216] w-full items-end p-1.5"><span class="rounded-md bg-black/65 px-1.5 text-xs font-semibold text-[#f5b301] tabular-nums">★{{ item.rating }}</span></span>
         </button>
         <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
-          <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
+          <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${showTitle(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
           <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.files?.count"> · 파일</template><template v-if="item.nyaa?.downloaded?.count"> · 받음<template v-if="item.nyaa.downloaded.slot"> · {{ item.nyaa.downloaded.slot }}</template></template></span>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="saving.has(item.id)" />
@@ -468,10 +518,10 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
     <ul v-else class="flex flex-col gap-1" aria-label="저장 항목">
       <li v-if="!shown.length" class="py-8 text-center text-muted">표시할 항목이 없습니다.</li>
       <li v-for="item in shown" :key="item.id" class="flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-elevated" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
-        <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
+        <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${showTitle(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
         <span class="grid size-7 shrink-0 place-items-center rounded-md bg-accented text-xs font-bold text-toned" aria-hidden="true">{{ (domain(item.url).replace(/^www\./, '').charAt(0) || '#').toUpperCase() }}</span>
         <button type="button" class="min-w-0 flex-1 text-left" :title="`${item.title}\n${item.url}`" @click="selecting ? toggle(item.id) : detailMode ? showDetail(item) : open(item)">
-          <span class="block truncate font-medium">{{ titleOf(item) || '(제목 없음)' }}</span>
+          <span class="block truncate font-medium">{{ showTitle(item) || '(제목 없음)' }}</span>
           <span class="block truncate text-xs text-muted">{{ sub(item) }}</span>
         </button>
         <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
@@ -484,19 +534,24 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
     </div>
 
     </template>
-    <WorkDetailModal v-model:open="detailOpen" :title="titleOf(detail) || detail?.code || '작품 상세'">
+    <WorkDetailModal v-model:open="detailOpen" :title="showTitle(detail) || detail?.code || '작품 상세'">
       <template #body>
         <div v-if="detail" :key="detail.id" class="fc2-g">
           <!-- 작업 모드: 썸네일 자리에 프리뷰(재생 전엔 썸네일), 바로 아래 다운로드·넘기기/보류 -->
           <template v-if="work">
             <PreviewInline v-if="detail.codeKey" :key="'w' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" :poster="imageOf(detail)" />
+            <p v-if="ready !== undefined" class="text-sm text-muted tabular-nums">다음 프리뷰 {{ ready }}개 준비됨</p>
+            <div v-if="favHits.length" class="flex flex-wrap gap-1.5" aria-label="즐겨찾기">
+              <UBadge v-for="f in favHits" :key="f.kind + f.name" size="lg" variant="soft" :color="f.kind === 'actor' ? 'error' : 'primary'">♥ {{ f.name }}</UBadge>
+            </div>
             <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
             <div class="grid grid-cols-2 gap-2">
               <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" @click="mark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
               <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="mark('hold')">보류</UButton>
             </div>
           </template>
-          <WorkSummary :item="detail" :image="work ? '' : imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
+          <WorkScreenshots v-if="work && detail.codeKey && (detail.fc2?.screenshots ?? detail.meta?.screenshots)?.length" :key="'s' + detail.codeKey" open :code-key="detail.codeKey" :shots="detail.fc2?.screenshots ?? detail.meta?.screenshots ?? []" />
+          <WorkSummary :no-shots="work" :favs="favs" @fav="setFav" :item="detail" :image="work ? '' : imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
             <template v-if="!work && detail.codeKey && !detail.deletedAt && !detail.files?.count && !download?.transfer?.done" #shots><PreviewButton :key="'p' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" /></template>
             <template #side>
             <div class="flex flex-wrap gap-2">
@@ -508,8 +563,8 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
             </template>
           </WorkSummary>
           <div v-if="detail.codeKey && !detail.deletedAt" class="flex flex-wrap gap-2">
-            <DbCollectButtons :key="detail.codeKey" :info="detail" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
-              :fc2="/^\d+$/.test(detail.codeKey)" @changed="refresh" />
+            <DbCollectButtons :key="detail.codeKey" :info="work ? { recentMissing: true } : detail" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
+              :fc2="/^\d+$/.test(detail.codeKey)" @changed="live" />
           </div>
           <div v-if="!work && !detail.deletedAt" class="grid grid-cols-2 gap-2">
             <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" @click="mark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
@@ -529,7 +584,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
       </template>
     </WorkDetailModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
-    <UModal v-model:open="editOpen" title="메모 / 태그" :description="titleOf(editing) || '(제목 없음)'">
+    <UModal v-model:open="editOpen" title="메모 / 태그" :description="showTitle(editing) || '(제목 없음)'">
       <template #body>
         <form class="flex flex-col gap-3" @submit.prevent="saveEdit">
           <UFormField label="메모"><UTextarea v-model="note" :rows="4" class="w-full" /></UFormField>

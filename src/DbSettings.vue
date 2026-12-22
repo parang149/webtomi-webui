@@ -7,7 +7,7 @@ import Fc2Library from './Fc2Library.vue'
 import DbOrder from './DbOrder.vue'
 import DbClean from './DbClean.vue'
 import { fc2DbMode, setFc2DbMode } from './fc2-db-mode'
-import { titleCode } from './fc2-groups'
+import { tapsTitleCode, titleCode } from './fc2-groups'
 import { onLive, coalesce } from './live'
 // 그림 없는 작품을 영상 장면으로 썸네일 자동 생성(서버 저장, 기본 끔)
 const shotMode = ref<boolean>()
@@ -67,6 +67,7 @@ watch(sub, v => history.replaceState(history.state, '', `#settings/db/${v}`), { 
         <span v-else class="text-muted">썸네일이 없거나 더 큰 후보가 생긴 작품의 대표 썸네일을 하나씩 받아 둡니다.</span>
       </div>
       <USwitch v-model="titleCode" label="제목 앞 품번" description="라이브러리 FC2·DB 보기에서 제목 맨 앞의 그 작품 품번을 그대로 보여 줌(끄면 뗌). 이 브라우저에만 저장." />
+      <USwitch v-model="tapsTitleCode" label="TAPS 제목 앞 품번" description="TAPS 목록·상세창·작업 모드에서 켜면 모든 제목 앞에 품번을 붙이고, 끄면 모두 뗌. 이 브라우저에만 저장." />
       <DbOrder />
       <div class="grid gap-2">
         <h3 class="font-semibold">DB 정리</h3>

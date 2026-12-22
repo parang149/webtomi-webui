@@ -5,11 +5,14 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import PreviewModal from './PreviewModal.vue'
 import PreviewUsage from './PreviewUsage.vue'
-type Item = { code: string; key: string; status: 'waiting' | 'running' | 'done' | 'error'; pct?: number; bytes?: number; size?: number; source?: string; quality?: string; duration?: number; message?: string | null; at?: number; doneAt?: number }
+import PreviewTarget from './PreviewTarget.vue'
+import { speedText } from './preview-speed'
+type Item = { code: string; key: string; status: 'waiting' | 'running' | 'done' | 'error'; pct?: number; bytes?: number; size?: number; source?: string; quality?: string; duration?: number; pc?: string | null; speed?: number; message?: string | null; at?: number; doneAt?: number }
 const items = ref<Item[]>([])
 const paused = ref(false)
+const data = ref<any>()
 const size = ref(0), limit = ref(0), blocked = ref('')
-const fill = (d: any) => { items.value = d.items ?? []; paused.value = !!d.paused; size.value = d.size ?? 0; limit.value = d.limitGb ?? 0; blocked.value = d.blocked ?? '' }
+const fill = (d: any) => { data.value = d; items.value = d.items ?? []; paused.value = !!d.paused; size.value = d.size ?? 0; limit.value = d.limitGb ?? 0; blocked.value = d.blocked ?? '' }
 const playing = ref<Item>()
 const toast = useToast()
 const mb = (n?: number) => n ? `${(n / 1048576).toFixed(0)}MB` : ''
@@ -38,7 +41,8 @@ onUnmounted(() => off())
       <UButton v-if="paused" icon="i-lucide-play" @click="call('/api/preview/run')">시작</UButton>
       <UButton v-else variant="soft" color="neutral" icon="i-lucide-pause" @click="call('/api/preview/pause')">모두 멈춤</UButton>
       <UButton variant="soft" color="neutral" icon="i-lucide-trash-2" @click="call('/api/preview/queue', 'DELETE')">완료·실패 기록 지우기</UButton>
-      <span class="text-sm text-muted">{{ paused ? '일시정지' : blocked ? '자리 없음' : '진행 중' }} · 대기 {{ items.filter(i => i.status === 'waiting').length }}개</span>
+      <PreviewTarget :data="data" @saved="fill" />
+      <span class="text-sm text-muted">{{ paused ? '일시정지' : blocked ? '기다리는 중' : '진행 중' }} · 대기 {{ items.filter(i => i.status === 'waiting').length }}개</span>
     </div>
     <PreviewUsage :size="size" :limit="limit" />
     <UAlert v-if="blocked && !paused" color="warning" variant="soft" icon="i-lucide-circle-alert" :description="blocked" />
@@ -50,7 +54,8 @@ onUnmounted(() => off())
         <UBadge v-else-if="it.status === 'waiting'" color="neutral" variant="subtle">대기 {{ waitNo(it) }}번째</UBadge>
         <UBadge v-else-if="it.status === 'done'" color="success" variant="subtle">완료</UBadge>
         <UBadge v-else color="error" variant="subtle">실패</UBadge>
-        <span class="text-sm text-muted tabular-nums min-w-0 !shrink flex-1 truncate">{{ [it.source, it.quality, hms(it.duration), mb(it.status === 'done' ? it.size : it.bytes)].filter(Boolean).join(' · ') }}</span>
+        <span class="text-sm text-muted tabular-nums min-w-0 !shrink flex-1 truncate">{{ [it.status === 'running' && it.pc, it.source, it.quality, hms(it.duration), mb(it.status === 'done' ? it.size : it.bytes)].filter(Boolean).join(' · ') }}</span>
+        <span v-if="it.status === 'running' && it.bytes" class="text-sm font-semibold tabular-nums">{{ speedText(it.speed) }}</span>
         <UButton v-if="it.status === 'running'" size="sm" variant="soft" color="error" @click="act(it, 'cancel')">취소</UButton>
         <UButton v-if="it.status === 'waiting'" size="sm" variant="soft" color="neutral" @click="act(it, 'remove')">목록에서 빼기</UButton>
         <UButton v-if="it.status === 'error'" size="sm" variant="soft" @click="act(it, 'retry')">다시 받기</UButton>

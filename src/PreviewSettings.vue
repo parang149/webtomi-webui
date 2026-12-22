@@ -3,7 +3,9 @@
 import { onMounted, ref } from 'vue'
 import FolderRow from './FolderRow.vue'
 import PreviewUsage from './PreviewUsage.vue'
+import PreviewTarget from './PreviewTarget.vue'
 const dir = ref(''), defaultDir = ref(''), quality = ref('720'), autoDelete = ref('off'), autoPlay = ref(false), count = ref(0), size = ref(0)
+const data = ref<any>()
 const limitGb = ref(100), savedLimit = ref(100), keepDays = ref(0), keepHold = ref(false), parallel = ref(2), workPages = ref(1)
 const confirm = ref(false)
 const toast = useToast()
@@ -15,7 +17,7 @@ function fill(d: any) {
   autoDelete.value = d.settings?.autoDelete ?? 'off'; autoPlay.value = !!d.settings?.autoPlay; count.value = d.count ?? 0; size.value = d.size ?? 0
   limitGb.value = savedLimit.value = d.limitGb ?? 100; keepDays.value = d.settings?.keepDays ?? 0; keepHold.value = !!d.settings?.keepHold; parallel.value = d.parallel ?? 2; workPages.value = d.workPages ?? 1
 }
-onMounted(async () => fill(await fetch('/api/preview').then(r => r.ok ? r.json() : null).catch(() => null)))
+onMounted(async () => { const d = await fetch('/api/preview').then(r => r.ok ? r.json() : null).catch(() => null); data.value = d; fill(d) })
 async function listDirs(path: string) {
   const r = await fetch(`/api/fs/dirs?path=${encodeURIComponent(path || defaultDir.value)}`)
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '폴더를 열 수 없습니다.')
@@ -45,6 +47,7 @@ async function purge() {
       <FolderRow path-only :path="dir" :busy="false" :browse="listDirs" @update:path="dir = $event" />
     </UFormField>
     <UFormField label="화질"><USelect v-model="quality" :items="QUALITY" class="w-full sm:w-72" /></UFormField>
+    <UFormField label="받을 PC" help="고르면 바로 저장됩니다. 고른 PC가 꺼져 있으면 켜질 때까지 기다립니다."><PreviewTarget :data="data" @saved="d => data = d" /></UFormField>
     <div class="flex flex-wrap gap-3">
       <UFormField label="동시에 받는 개수" help="1~5개 · 2~3개 권장"><UInputNumber v-model="parallel" :min="1" :max="5" class="w-36" /></UFormField>
       <UFormField label="작업 모드에서 미리 받을 페이지" help="1페이지 = 50개"><UInputNumber v-model="workPages" :min="1" :max="10" class="w-36" /></UFormField>

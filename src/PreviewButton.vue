@@ -3,8 +3,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import PreviewModal from './PreviewModal.vue'
+import { speedText } from './preview-speed'
 const props = defineProps<{ code: string; codeKey: string }>()
-type Entry = { status: string; pct?: number; message?: string | null; key: string }
+type Entry = { status: string; pct?: number; bytes?: number; speed?: number; message?: string | null; key: string }
 const exists = ref(false)
 const entry = ref<Entry | null>(null)
 const order = ref(0)
@@ -32,7 +33,7 @@ async function add() {
 }
 const label = computed(() => {
   const e = entry.value
-  if (e?.status === 'running') return `프리뷰 받는 중 ${e.pct ?? 0}%`
+  if (e?.status === 'running') return `프리뷰 받는 중 ${e.pct ?? 0}%${e.bytes ? ` · ${speedText(e.speed)}` : ''}`
   if (e?.status === 'waiting') return paused.value ? `프리뷰 대기 ${order.value}번째 · 일시정지` : `프리뷰 대기 ${order.value}번째`
   return ''
 })
@@ -43,7 +44,7 @@ onUnmounted(() => off())
 
 <template>
   <UButton v-if="exists" size="sm" variant="soft" icon="i-lucide-clapperboard" @click="open = true">프리뷰 보기</UButton>
-  <UBadge v-else-if="label" color="info" variant="subtle">{{ label }}</UBadge>
+  <UBadge v-else-if="label" color="info" variant="subtle" class="tabular-nums">{{ label }}</UBadge>
   <UButton v-else size="sm" variant="soft" color="neutral" icon="i-lucide-download" :loading="busy" @click="add">프리뷰 다운로드</UButton>
   <span v-if="!exists && entry?.status === 'error'" class="text-xs text-error">실패: {{ entry.message }}</span>
   <PreviewModal v-if="open" :code="code" :code-key="codeKey" @close="open = false" @deleted="load" />

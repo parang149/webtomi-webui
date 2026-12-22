@@ -66,6 +66,18 @@ export function stripCode(t: string, code: string | null): string {
 }
 // 제목이 파일 이름이면(작품 정보 없음) 품번을 떼지 않음
 // 작품 정보 제목은 '사이트 이름 + 품번 + 원래 제목'으로 저장됨 → 끝이 MetaTube 원래 제목이면 그것만
+// TAPS '제목 앞 품번'(이 브라우저): 켜면 모든 제목 앞에 같은 모양으로 붙이고, 끄면 모두 뗌
+export const tapsTitleCode = ref(localStorage.getItem('taps-title-code') === '1')
+watch(tapsTitleCode, v => localStorage.setItem('taps-title-code', v ? '1' : '0'))
+export function tapsTitle(title: string, code: string | null | undefined, on = tapsTitleCode.value): string {
+  if (!code) return title
+  const label = /^\d{6,10}$/.test(code) ? `FC2-PPV-${code}` : code
+  const plain = (x: string) => x.replace(/[^0-9a-z]/gi, '').toUpperCase().replace(/^FC2(PPV)?(?=\d{6,10}$)/, '')
+  const only = !title || (plain(title) === plain(code) && !/[^\x00-\x7f]/.test(title)) // 제목이 품번뿐
+  if (only) return label
+  const t = stripCode(title, code)
+  return on ? `${label} ${t}` : t
+}
 export const shownTitle = (g?: Group) => {
   if (!g) return ''
   // 품번 떼기는 페이지 제목(주소 제목)일 때만, 작품 제목·파일 이름은 그대로

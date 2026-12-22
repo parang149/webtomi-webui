@@ -31,14 +31,14 @@ export function facetOf(fc2: Fc2Like, meta?: MetaLike, isFc2 = false, tags?: str
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import FavSelect from './FavSelect.vue'
-const props = defineProps<{ list?: FacetEntry[]; counts?: Record<keyof Facet, [string, number][]>; storageKey: string; favorites?: Favorite[] }>()
+const props = defineProps<{ list?: FacetEntry[]; counts?: Record<keyof Facet, [string, number][]>; storageKey: string; favorites?: Favorite[]; /** 즐겨찾기 가능한 종류(없으면 전부) */ favKinds?: Favorite['kind'][] }>()
 // 즐겨찾기 칩: 누르면 그 조건을 필터에 넣고 빼기
 const favOn = (f: Favorite) => sel.value[FAV_KEY[f.kind]].includes(f.name)
 function favToggle(f: Favorite) {
   const k = FAV_KEY[f.kind], cur = sel.value[k]
   sel.value = { ...sel.value, [k]: cur.includes(f.name) ? cur.filter(x => x !== f.name) : [...cur, f.name] }
 }
-const favCount = (f: Favorite) => (props.list || []).filter(e => favHit(e, f)).length
+const favCount = (f: Favorite) => props.counts ? counted.value[FAV_KEY[f.kind]].get(f.name) ?? 0 : (props.list || []).filter(e => favHit(e, f)).length
 // 필터로 고른 이름 옆 ♡ → 즐겨찾기(이미 즐겨찾기면 안 보임)
 const emit = defineEmits<{ fav: [kind: Favorite['kind'], name: string, on: boolean] }>()
 const isFav = (kind: Favorite['kind'], name: string) => !!props.favorites?.some(f => f.kind === kind && f.name === name)
@@ -111,7 +111,7 @@ const any = computed(() => sel.value.tags.length + sel.value.sellers.length + se
     <div v-if="any" class="facet-chips" aria-label="적용된 필터">
       <span v-for="[k, v] in picked" :key="'s' + k + v" class="chip-pair">
         <UButton size="xs" icon="i-lucide-x" :title="`${KIND_LABEL[k]} 빼기`" @click="unpick(k, v)">{{ KIND_LABEL[k] }}: {{ v }}</UButton>
-        <button v-if="favorites && !isFav(k, v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', k, v, true)">♡</button>
+        <button v-if="favorites && (!favKinds || favKinds.includes(k)) && !isFav(k, v)" type="button" class="chip-heart" :aria-label="`${v} 즐겨찾기`" title="즐겨찾기" @click="emit('fav', k, v, true)">♡</button>
       </span>
     </div>
   </div>

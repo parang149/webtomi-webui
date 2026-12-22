@@ -3,9 +3,13 @@ import { computed } from 'vue'
 import WorkScreenshots from './WorkScreenshots.vue'
 import { detailRows, LINK_ROWS, linkText } from './code'
 import { copyText } from './fc2-groups'
+import type { Favorite } from './FacetBar.vue'
 import type { VaultItem } from './vault-client'
 
-const props = defineProps<{ item?: VaultItem; code?: string | null; image?: string; taps?: boolean; copyLabels?: boolean; searchFor?: (name:string)=>void }>()
+const props = defineProps<{ item?: VaultItem; code?: string | null; image?: string; taps?: boolean; copyLabels?: boolean; noShots?: boolean; searchFor?: (name:string)=>void; /** 있으면 출연자·태그 옆에 ♡/♥ */ favs?: Favorite[] }>()
+const emit = defineEmits<{ fav: [kind: Favorite['kind'], name: string, on: boolean] }>()
+const favKind = (k: string) => k === '출연자' ? 'actor' as const : k === '태그' ? 'tag' as const : null
+const isFav = (k: string, name: string) => !!props.favs?.some(f => f.kind === favKind(k) && f.name === name)
 const toast = useToast()
 const code = computed(() => props.code || props.item?.code || props.item?.codeKey)
 const names = ['출연자', '판매자', '판매원 품번', '태그']
@@ -46,6 +50,8 @@ const summary = computed(() => {
           <UButton v-if="searchFor" size="xs" variant="soft" @click="searchFor(name)">{{ name }}</UButton>
           <UButton v-else-if="copyLabels && (k === '출연자' || k === '태그')" variant="soft" :title="k + ' 복사'" @click="copyText(name, k, toast)">{{ name }}</UButton>
           <UBadge v-else size="sm" variant="soft">{{ name }}</UBadge>
+          <button v-if="favs && favKind(k)" type="button" class="-ml-1 px-1 text-base leading-none text-error cursor-pointer" :aria-pressed="isFav(k, name)" :aria-label="`${name} 즐겨찾기`"
+            :title="isFav(k, name) ? '즐겨찾기 해제' : '즐겨찾기'" @click="emit('fav', favKind(k)!, name, !isFav(k, name))">{{ isFav(k, name) ? '♥' : '♡' }}</button>
         </template>
       </dd>
       <dd v-else>{{ v }}</dd>
@@ -63,5 +69,5 @@ const summary = computed(() => {
     </template>
   </dl>
   <div v-if="$slots.shots" class="flex flex-wrap gap-2"><slot name="shots" /></div>
-  <WorkScreenshots v-if="item?.codeKey && (item.fc2?.screenshots ?? item.meta?.screenshots)?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.fc2?.screenshots ?? item.meta?.screenshots ?? []" />
+  <WorkScreenshots v-if="!noShots && item?.codeKey && (item.fc2?.screenshots ?? item.meta?.screenshots)?.length" :key="item.codeKey" :code-key="item.codeKey" :shots="item.fc2?.screenshots ?? item.meta?.screenshots ?? []" />
 </template>
