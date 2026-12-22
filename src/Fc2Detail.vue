@@ -3,6 +3,7 @@ import DetailNav from './DetailNav.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
 // FC2 작품 상세창(docs/fc2-detail-split-plan.md): 라이브러리·DB 보기·설정 › DB 배우 탭 공용. 재생 창·편집 창 포함
 import WorkScreenshots from './WorkScreenshots.vue'
+import NyaaDownload from './NyaaDownload.vue'
 import PreviewButton from './PreviewButton.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -261,6 +262,7 @@ onUnmounted(() => { window.removeEventListener('keydown', onKey) })
             <template v-if="g.files.length"><dt>파일</dt><dd><div v-for="f in g.files" :key="f.root + f.path" class="file-line"><span class="text-muted">{{ f.root }}</span> {{ f.path }}<small v-if="f.manual" class="text-muted"> (품번 직접 지정)</small> · {{ size(f.size) }} · {{ day(f.mtime) }}<template v-if="f.vcodec"> · {{ fmt(f) }}</template><UBadge v-if="iphoneBad(f)" color="warning" variant="subtle" size="sm" class="ml-1">iPhone 재생 주의(HEVC 변환 필요)</UBadge></div></dd></template>
           </dl>
           <div v-if="g.code && !g.files.length" class="flex flex-wrap gap-2"><PreviewButton :key="'p' + g.key" :code="g.code" :code-key="g.key" /></div>
+          <NyaaDownload v-if="g.code && g.info?.item" :key="'n' + g.key" :code-key="g.key" :owned="!!g.files.length" />
           <WorkScreenshots v-if="(g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots)?.length" :key="g.key" :code-key="g.key" :shots="g.info?.fc2?.screenshots ?? g.info?.meta?.screenshots ?? []" />
           <div class="flex flex-wrap gap-2">
             <UButton v-if="g.info?.item" size="sm" variant="soft" icon="i-lucide-pencil" @click="editorOpen = true">편집</UButton>
