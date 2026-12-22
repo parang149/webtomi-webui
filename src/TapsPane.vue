@@ -550,7 +550,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
               <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="mark('hold')">보류</UButton>
             </div>
           </template>
-          <WorkScreenshots v-if="work && detail.codeKey && (detail.fc2?.screenshots ?? detail.meta?.screenshots)?.length" :key="'s' + detail.codeKey" open :code-key="detail.codeKey" :shots="detail.fc2?.screenshots ?? detail.meta?.screenshots ?? []" />
+          <WorkScreenshots v-if="work && detail.codeKey && (detail.fc2?.screenshots ?? detail.meta?.screenshots)?.length" :key="'s' + detail.codeKey" :code-key="detail.codeKey" :shots="detail.fc2?.screenshots ?? detail.meta?.screenshots ?? []" />
           <WorkSummary :no-shots="work" :favs="favs" @fav="setFav" :item="detail" :image="work ? '' : imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
             <template v-if="!work && detail.codeKey && !detail.deletedAt && !detail.files?.count && !download?.transfer?.done" #shots><PreviewButton :key="'p' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" /></template>
             <template #side>

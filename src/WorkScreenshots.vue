@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
-const props = defineProps<{ codeKey: string; shots: string[]; open?: boolean }>()
-const expanded = ref(!!props.open)
+const props = defineProps<{ codeKey: string; shots: string[] }>()
+const expanded = ref(false)
 const current = ref(-1)
 const failed = ref(new Set<number>())
 const shown = ref<number[]>()
@@ -13,7 +13,7 @@ const grid = (i:number) => props.shots[i].endsWith('/grid.jpg')
 const sample = (i:number) => !grid(i) && !/\.(gif|mp4|webp)$/i.test(props.shots[i])
 const picked = computed(() => indices.value[current.value])
 watch(() => props.shots.join('\n'), () => {
-  expanded.value = !!props.open
+  expanded.value = false
   current.value = -1
   failed.value.clear()
   shown.value = undefined
@@ -108,7 +108,7 @@ function swipe(e: TouchEvent) {
     <UButton color="neutral" variant="soft" :aria-expanded="expanded" :icon="expanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" @click="expanded = !expanded">
       {{ /^\d+$/.test(codeKey) ? '샘플 이미지·영상' : '스크린샷' }}<template v-if="shown || !/^\d+$/.test(codeKey)"> {{ indices.length }}{{ shown ? '개' : '장' }}</template>
     </UButton>
-    <p v-if="comparing && !open" role="status" class="text-sm text-muted">사진 중복 확인 중…</p>
+    <p v-if="comparing" role="status" class="text-sm text-muted">사진 중복 확인 중…</p>
     <div v-else-if="expanded" class="mt-2 flex gap-2 overflow-x-auto pb-2">
       <button v-for="(i,j) in indices" :key="i" class="relative w-36 aspect-video shrink-0 rounded overflow-hidden bg-elevated cursor-pointer" @click="current = j">
         <span v-if="failed.has(i)" class="text-xs">불러오기 실패</span>

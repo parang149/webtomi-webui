@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NyaaDbJob from './NyaaDbJob.vue'
 import AppSelect from './AppSelect.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from 'reka-ui'
@@ -41,6 +42,10 @@ onUnmounted(() => { stopped = true; for (const f of offs) f() })
 </script>
 
 <template>
+  <div class="grid gap-3 my-3">
+    <NyaaDbJob work active-only title="작업 모드 DB" />
+    <NyaaDbJob active-only title="선택 DB 갱신" />
+  </div>
   <h2>라이브러리 작업</h2>
   <div class="job-filters">
     <label>상태<AppSelect v-model="filter" label="상태" :options="[{ value: 'all', label: '전체' }, ...Object.entries(labels).map(([value, label]) => ({ value, label }))]" /></label>
