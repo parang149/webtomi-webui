@@ -4,7 +4,7 @@ type Cb = (data: string) => void
 const subs = new Map<string, Set<Cb>>()
 let es: EventSource | null = null, users = 0
 const fire = (k: string, d = '') => { for (const cb of [...(subs.get(k) || [])]) { try { cb(d) } catch { /* 무시 */ } } }
-const KINDS = ['vault', 'thumb', 'frames', 'jobs', 'downloads', 'libjobs', 'reddit', 'rproxy', 'actorjob', 'thumbjob', 'nyaa', 'nyaajob', 'preview']
+const KINDS = ['vault', 'thumb', 'frames', 'jobs', 'downloads', 'libjobs', 'reddit', 'rproxy', 'actorjob', 'thumbjob', 'nyaa', 'nyaajob', 'preview', 'supjav']
 const onVisible = () => { if (document.visibilityState === 'visible') fire('sync') }
 function open() {
   es = new EventSource('/api/events')

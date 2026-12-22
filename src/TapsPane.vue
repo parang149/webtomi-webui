@@ -10,7 +10,9 @@ import { buildSuggest } from './suggest'
 import WorkSummary from './WorkSummary.vue'
 import WorkDetailModal from './WorkDetailModal.vue'
 import PreviewInline from './PreviewInline.vue'
+import PreviewButton from './PreviewButton.vue'
 import PreviewMany from './PreviewMany.vue'
+import SupjavCollect from './SupjavCollect.vue'
 import NyaaDbJob from './NyaaDbJob.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
 import { onLive } from './live'
@@ -407,6 +409,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
     <div class="flex flex-wrap items-center gap-1.5">
       <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; clearSel()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
       <UButton size="sm" color="primary" variant="soft" icon="i-lucide-play" :disabled="!!detailKey" @click="startWork">작업 모드</UButton>
+      <SupjavCollect v-if="!selecting" />
       <span v-if="!selecting" class="text-sm text-muted">{{ total.toLocaleString() }}개</span>
       <template v-if="selecting">
         <template v-if="view !== 'trash'">
@@ -492,7 +495,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
             </div>
           </template>
           <WorkSummary :item="detail" :image="work ? '' : imageOf(detail)" taps :search-for="detailKey ? undefined : searchFor">
-            <template v-if="!work && detail.codeKey && !detail.deletedAt && !detail.files?.count && !download?.transfer?.done" #shots><PreviewInline :key="'p' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" /></template>
+            <template v-if="!work && detail.codeKey && !detail.deletedAt && !detail.files?.count && !download?.transfer?.done" #shots><PreviewButton :key="'p' + detail.codeKey" :code="detail.code || detail.codeKey" :code-key="detail.codeKey" /></template>
             <template #side>
             <div class="flex flex-wrap gap-2">
               <UButton v-if="detail.url" icon="i-lucide-external-link" variant="soft" @click="open(detail)">새 탭에서 열기</UButton>

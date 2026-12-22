@@ -41,7 +41,7 @@ async function purge() {
       <FolderRow path-only :path="dir" :busy="false" :browse="listDirs" @update:path="dir = $event" />
     </UFormField>
     <UFormField label="화질"><USelect v-model="quality" :items="QUALITY" class="w-full sm:w-72" /></UFormField>
-    <USwitch v-model="autoPlay" label="TAPS 상세창을 열면 프리뷰 바로 재생" />
+    <USwitch v-model="autoPlay" label="TAPS 작업 모드에서 프리뷰 바로 재생" />
     <UFormField label="본편이 들어오면 프리뷰 자동 삭제" help="TAPS 작업 모드 중에는 자동 삭제하지 않습니다."><USelect v-model="autoDelete" :items="AUTO" class="w-full sm:w-96" /></UFormField>
     <div class="flex flex-wrap gap-2">
       <UButton @click="save">저장</UButton>
