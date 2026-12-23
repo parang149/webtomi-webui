@@ -537,6 +537,8 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
               <UBadge v-for="f in favHits" :key="f.kind + f.name" size="lg" variant="soft" :color="f.kind === 'actor' ? 'error' : 'primary'">♥ {{ f.name }}</UBadge>
             </div>
             <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+            <!-- 다운로드가 걸린 작품만: 완료 누르기 전에 별점 -->
+            <div v-if="download?.transfer" class="flex justify-center"><StarRating class="[zoom:1.25]" :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></div>
             <div class="grid grid-cols-2 gap-2">
               <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" @click="workMark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
               <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="workMark('hold')">보류</UButton>
