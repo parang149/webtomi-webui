@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { nyaa } from './nyaa'
 
-const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue'))
+import { Fc2Player } from './player-loader'
 const props = defineProps<{ codeKey: string }>()
 type Video = { id: number; name: string }
 const files = ref<Video[]>([])

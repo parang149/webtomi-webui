@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // 프리뷰 재생 창: FC2와 같은 플레이어 + 아래 [프리뷰 삭제](확인창 뒤 지움)
-import { defineAsyncComponent, ref } from 'vue'
+import { ref } from 'vue'
 import DeleteConfirm from './DeleteConfirm.vue'
-const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue'))
+import { Fc2Player } from './player-loader'
 const props = defineProps<{ code: string; codeKey: string }>()
 const emit = defineEmits<{ close: []; deleted: [] }>()
 const ask = ref(false)

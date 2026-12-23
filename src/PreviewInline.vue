@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // TAPS 상세창 안 프리뷰: 있으면 바로 플레이어(자동 재생은 설정 › 프리뷰), 없으면 받기 버튼·진행
-import { defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { coalesce, onLive } from './live'
 import PreviewButton from './PreviewButton.vue'
 import DeleteConfirm from './DeleteConfirm.vue'
-const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue'))
+import { Fc2Player } from './player-loader'
 const props = defineProps<{ code: string; codeKey: string; poster?: string }>()
 const exists = ref<boolean | null>(null)
 const autoPlay = ref(false)

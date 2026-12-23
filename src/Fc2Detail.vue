@@ -6,7 +6,7 @@ import WorkScreenshots from './WorkScreenshots.vue'
 import NyaaDownload from './NyaaDownload.vue'
 import PreviewButton from './PreviewButton.vue'
 import DbCollectButtons from './DbCollectButtons.vue'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { codeFields, urlTitleOf, fmtDuration, ppThumb, srcOf, SRC_COLOR, tagSrc } from './code'
 import ItemEditor from './ItemEditor.vue'
 import StarRating from './StarRating.vue'
@@ -21,7 +21,7 @@ import DeleteConfirm from './DeleteConfirm.vue'
 import { copyText, fname as name, shownTitle, type File, type Group, type Watch } from './fc2-groups'
 import type { Facet } from './FacetBar.vue'
 import { sendToTrash } from './trash-client'
-const Fc2Player = defineAsyncComponent(() => import('./Fc2Player.vue')) // 플레이어는 재생할 때만 불러옴
+import { Fc2Player } from './player-loader'
 
 // nav: 목록 안 차례(있으면 ‹ ›·←→·스와이프), filterable: 판매자·태그 누르면 필터(없으면 복사)
 const props = defineProps<{ group?: Group; views: Watch; nav?: { index: number; total: number } | null; filterable?: boolean; items?: any[]; thumbSrc?: (u: string) => string; trashable?: boolean }>()
