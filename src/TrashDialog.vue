@@ -29,7 +29,7 @@ const okLabel = computed(() => a.value?.kind === 'purge' ? '영구 삭제' : a.v
 </script>
 
 <template>
-  <UModal :open="!!a" :title="a?.title" :ui="{ content: 'w-[min(400px,calc(100%-32px))] max-w-none rounded-2xl' }" @update:open="v => { if (!v && !busy) close(false) }">
+  <UModal :open="!!a" :title="a?.title" :ui="{ overlay: 'z-[1200]', content: 'z-[1201] w-[min(400px,calc(100%-32px))] max-w-none rounded-2xl' }" @update:open="v => { if (!v && !busy) close(false) }">
     <template #content>
       <form v-if="a" class="tc" @submit.prevent>
         <h2><UIcon :name="a.kind === 'purge' ? 'i-lucide-triangle-alert' : a.kind === 'mode' ? 'i-lucide-lock-open' : 'i-lucide-trash-2'" :class="a.kind === 'purge' ? 'text-error' : 'text-warning'" class="size-5" /> {{ a.title }}</h2>
