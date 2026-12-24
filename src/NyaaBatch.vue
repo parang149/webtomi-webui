@@ -92,8 +92,8 @@ async function run(destination?: Slot) {
       </div>
     </template>
     <template #footer>
-      <UButton color="neutral" variant="ghost" @click="pathOpen=false">취소</UButton>
       <UButton :disabled="!slot?.path.trim() || disabled || !items.length" @click="slot && run(slot)">다운로드 확인</UButton>
+      <UButton color="neutral" variant="ghost" @click="pathOpen=false">취소</UButton>
     </template>
   </UModal>
 </template>

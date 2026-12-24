@@ -453,7 +453,7 @@ const activeFilters = computed(() => [root.value, site.value, kind.value, minRat
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('supjav')">supjav에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-download" :disabled="!picked.size" @click="batchRun('javten')">FC2HUB에서 받기</UButton>
           <UButton size="sm" icon="i-lucide-refresh-cw" :disabled="!picked.size || !!metaJob?.running" @click="refetchPicked">작품 정보 재수집</UButton>
-          <UButton v-if="!dbOnly" size="sm" variant="soft" color="warning" icon="i-lucide-trash-2" :disabled="!picked.size" @click="trashPicked">휴지통으로 ({{ picked.size }})</UButton>
+          <UButton v-if="!dbOnly" size="sm" variant="soft" color="error" icon="i-lucide-trash-2" :disabled="!picked.size" @click="trashPicked">휴지통으로 ({{ picked.size }})</UButton>
         </template>
       </template>
       <UButton v-if="batch?.running" size="sm" color="error" icon="i-lucide-square" :disabled="batch.stop" @click="batchStop">{{ batch.stop ? '멈추는 중…' : `정지 (${SITE_NAME[batch.site]} ${batch.done}/${batch.total} · 받음 ${batch.ok} · 없음 ${batch.missing} · 실패 ${batch.error})` }}</UButton>

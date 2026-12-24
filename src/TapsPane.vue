@@ -580,8 +580,8 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
           <UFormField label="메모"><UTextarea v-model="note" :rows="4" class="w-full" /></UFormField>
           <UFormField label="태그 (쉼표로 구분)"><UInput v-model="tagText" class="w-full" /></UFormField>
           <div class="flex justify-end gap-2">
-            <UButton color="neutral" variant="ghost" @click="editing = null">취소</UButton>
             <UButton type="submit" :loading="!!editing && saving.has(editing.id)">저장</UButton>
+            <UButton color="neutral" variant="ghost" @click="editing = null">취소</UButton>
           </div>
         </form>
       </template>
@@ -590,8 +590,8 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
       <template #body>
         <p class="text-sm">연동된 모든 PC의 탭 보관함에서도 지워지며 되돌릴 수 없습니다.</p>
         <div class="mt-4 flex justify-end gap-2">
-          <UButton color="neutral" variant="ghost" @click="trashConfirm = false">취소</UButton>
           <UButton color="error" @click="emptyTrash">완전히 지우기</UButton>
+          <UButton color="neutral" variant="ghost" @click="trashConfirm = false">취소</UButton>
         </div>
       </template>
     </UModal>

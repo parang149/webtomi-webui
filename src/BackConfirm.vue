@@ -11,8 +11,8 @@ const emit = defineEmits<{ stay: []; leave: [] }>()
         <h2>상세창을 닫을까요?</h2>
         <p>뒤로 가기 동작이 감지되었습니다.</p>
         <div class="acts">
-          <UButton variant="outline" color="neutral" @click="emit('stay')">계속 보기</UButton>
           <UButton @click="emit('leave')">닫기</UButton>
+          <UButton variant="outline" color="neutral" @click="emit('stay')">계속 보기</UButton>
         </div>
       </div>
     </template>

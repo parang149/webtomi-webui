@@ -174,8 +174,8 @@ onUnmounted(() => { disposed = true; for (const f of offs) f() })
       <UButton variant="outline" color="error" type="button" icon="i-lucide-x" :disabled="pending || !cancellable.length" @click="confirmCancel = true">모두 취소</UButton>
       <UModal v-model:open="confirmCancel" title="모든 다운로드 취소" :description="`작업 ${cancellable.length}개를 취소하고 받은 임시 파일을 삭제합니다. 되돌릴 수 없습니다.`">
         <template #footer>
-          <UButton variant="outline" color="neutral" @click="confirmCancel = false">돌아가기</UButton>
           <UButton color="error" :loading="pending" @click="controlAll('cancel')">모두 취소</UButton>
+          <UButton variant="outline" color="neutral" @click="confirmCancel = false">돌아가기</UButton>
         </template>
       </UModal>
       <div class="download-views" role="group" aria-label="다운로드 보기 방식">

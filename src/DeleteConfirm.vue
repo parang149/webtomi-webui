@@ -13,8 +13,8 @@ const emit = defineEmits<{ cancel: []; ok: [] }>()
         <p v-if="note" class="text-warning text-sm">{{ note }}</p>
         <p class="text-muted text-sm">되돌릴 수 없습니다.</p>
         <div class="acts">
-          <UButton variant="outline" color="neutral" :disabled="busy" @click="emit('cancel')">취소</UButton>
           <UButton color="error" :loading="busy" @click="emit('ok')">삭제</UButton>
+          <UButton variant="outline" color="neutral" :disabled="busy" @click="emit('cancel')">취소</UButton>
         </div>
       </div>
     </template>

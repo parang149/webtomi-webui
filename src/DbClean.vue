@@ -48,7 +48,7 @@ async function run() {
       </div>
     </template>
     <template #footer>
-      <div class="flex justify-end gap-2 w-full"><UButton variant="ghost" color="neutral" :disabled="busy" @click="open = false">취소</UButton><UButton color="error" icon="i-lucide-eraser" :loading="busy" :disabled="!clean || !pick.some(k => n(k))" @click="run">정리</UButton></div>
+      <div class="flex justify-end gap-2 w-full"><UButton color="error" icon="i-lucide-eraser" :loading="busy" :disabled="!clean || !pick.some(k => n(k))" @click="run">정리</UButton><UButton variant="ghost" color="neutral" :disabled="busy" @click="open = false">취소</UButton></div>
     </template>
   </UModal>
 </template>

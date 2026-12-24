@@ -239,7 +239,7 @@ async function create() {
           <URadioGroup v-model="askPicked" :items="[{ label: `지금 목록 ${total}명`, value: false }, { label: `고른 배우 ${picked.length}명`, value: true, disabled: !picked.length }]" />
           <UCheckbox v-model="refetch" label="이미 가져온 배우도 다시 가져오기" />
           <p class="text-muted">배우마다 FC2DB 번호가 있으면 FC2DB(사진·예명·출연작), 번호가 없거나 사진이 없으면 MetaTube에서 이름이 정확히 같은 배우만 저장합니다. 사진은 없을 때만 넣고, 예명은 더하기만 합니다. 배우 사이 2~4초 쉬어서 700명이면 1시간쯤 걸립니다. 화면을 닫아도 서버에서 계속합니다.</p>
-          <div class="flex justify-end gap-2"><UButton variant="ghost" color="neutral" @click="ask = false">취소</UButton><UButton icon="i-lucide-download" @click="startFetch">시작</UButton></div>
+          <div class="flex justify-end gap-2"><UButton icon="i-lucide-download" @click="startFetch">시작</UButton><UButton variant="ghost" color="neutral" @click="ask = false">취소</UButton></div>
         </div>
       </template>
     </UModal>
@@ -277,7 +277,7 @@ async function create() {
           <UFormField label="다른 예명" help="쉼표로 여러 개"><UInput v-model="nf.alias" class="w-full" /></UFormField>
           <UFormField label="메모"><UTextarea v-model="nf.note" :rows="2" autoresize class="w-full" /></UFormField>
           <p v-for="t in taken" :key="t.n" class="text-sm text-warning">'{{ t.n }}'은(는) '{{ t.a!.name }}' 배우의 이름입니다. <UButton size="xs" variant="link" @click="newOpen = false; openId = t.a!.id">그 배우 열기</UButton></p>
-          <div class="flex justify-end gap-2"><UButton variant="ghost" color="neutral" @click="newOpen = false">취소</UButton><UButton :disabled="!nf.name.trim() || !!taken.length" @click="create">추가</UButton></div>
+          <div class="flex justify-end gap-2"><UButton :disabled="!nf.name.trim() || !!taken.length" @click="create">추가</UButton><UButton variant="ghost" color="neutral" @click="newOpen = false">취소</UButton></div>
         </div>
       </template>
     </UModal>

@@ -417,8 +417,8 @@ onUnmounted(() => { document.body.style.overflow = oldOverflow; resizeObserver?.
       <p>{{ promptReason === 'end' ? (nextEpisode ? `다음 회차: ${nextEpisode.title}` : '뷰어를 닫을까요?') : '뒤로 가기 동작이 감지되었습니다.' }}</p>
       <div class="end-actions">
         <UButton v-if="promptReason === 'end' && nextEpisode" type="button" class="primary-button next-episode" @click="endPrompt?.close(); flush(); emit('episode', 1)">다음 회차</UButton>
-        <UButton variant="outline" color="neutral" type="button" @click="endPrompt?.close()">계속 보기</UButton>
         <UButton type="button" :variant="promptReason === 'end' && nextEpisode ? 'outline' : 'solid'" :color="promptReason === 'end' && nextEpisode ? 'neutral' : 'primary'" :class="{ 'primary-button': !(promptReason === 'end' && nextEpisode) }" @click="endPrompt?.close(); close()">뷰어 닫기</UButton>
+        <UButton variant="outline" color="neutral" type="button" @click="endPrompt?.close()">계속 보기</UButton>
       </div>
     </dialog>
   </section>

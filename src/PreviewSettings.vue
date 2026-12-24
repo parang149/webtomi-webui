@@ -66,7 +66,7 @@ async function purge() {
     </div>
     <UModal v-if="confirm" :open="true" title="프리뷰를 모두 지울까요?" @update:open="v => confirm = v">
       <template #body><p>프리뷰 {{ count }}개({{ (size / 1073741824).toFixed(2) }}GB)를 지웁니다. 되돌릴 수 없습니다.</p></template>
-      <template #footer><div class="flex gap-2 justify-end w-full"><UButton color="neutral" variant="soft" autofocus @click="confirm = false">취소</UButton><UButton color="error" @click="purge">모두 지우기</UButton></div></template>
+      <template #footer><div class="flex gap-2 justify-end w-full"><UButton color="error" @click="purge">모두 지우기</UButton><UButton color="neutral" variant="soft" autofocus @click="confirm = false">취소</UButton></div></template>
     </UModal>
   </section>
 </template>

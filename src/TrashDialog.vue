@@ -38,8 +38,8 @@ const okLabel = computed(() => a.value?.kind === 'purge' ? '영구 삭제' : a.v
         <label v-if="needPassword" class="fld"><span>{{ a.kind === 'mode' ? 'WEBUI 비밀번호' : (a.kind === 'purge' ? 'WEBUI 비밀번호' : '휴지통 모드가 꺼져 있어 WEBUI 비밀번호가 필요합니다') }}</span><UInput v-model="password" type="password" autocomplete="current-password" /></label>
         <p v-if="err" class="text-error text-sm" role="alert">{{ err }}</p>
         <div class="acts">
+          <UButton type="button" :color="a.kind === 'mode' ? 'primary' : 'error'" :loading="busy" :disabled="!ready" @click="go">{{ okLabel }}</UButton>
           <UButton ref="cancelBtn" type="button" variant="outline" color="neutral" :disabled="busy" @click="close(false)">취소</UButton>
-          <UButton type="button" :color="a.kind === 'purge' ? 'error' : a.kind === 'mode' ? 'primary' : 'warning'" :loading="busy" :disabled="!ready" @click="go">{{ okLabel }}</UButton>
         </div>
       </form>
     </template>

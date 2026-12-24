@@ -58,8 +58,8 @@ function choose() {
         </div>
       </template>
       <template #footer>
-        <UButton type="button" variant="ghost" color="neutral" @click="picker = undefined">취소</UButton>
         <UButton type="button" :disabled="!picker?.dirs?.path || picker.loading || picker.input !== picker.dirs.path" @click="choose">이 폴더 선택</UButton>
+        <UButton type="button" variant="ghost" color="neutral" @click="picker = undefined">취소</UButton>
       </template>
     </UModal>
 </template>

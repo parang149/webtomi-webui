@@ -117,7 +117,7 @@ async function trashOrphans() {
       <div v-if="scan.orphans?.length" class="orphans">
         <p class="auth-help">잘못 만든 기록 {{ scan.orphans.length.toLocaleString() }}개: 스캔이 만든 기록 전용 항목인데 지금은 파일이 없고 손댄 흔적(nyaa 기록·주소·메모·태그·편집)도 없습니다. 품번 규칙이 바뀌어 다른 품번으로 옮겨 간 경우가 대부분입니다.</p>
         <details><summary>목록</summary><ul><li v-for="o in scan.orphans" :key="o.id">{{ o.code }}<template v-if="o.title && o.title !== o.code"> · {{ o.title }}</template></li></ul></details>
-        <UButton size="sm" color="warning" variant="soft" icon="i-lucide-trash-2" :loading="trashing" @click="trashOrphans">휴지통으로 옮기기</UButton>
+        <UButton size="sm" color="error" variant="soft" icon="i-lucide-trash-2" :loading="trashing" @click="trashOrphans">휴지통으로 옮기기</UButton>
       </div>
       <ul v-if="scan.errors.length" class="scan-errors"><li v-for="e in scan.errors" :key="e">{{ e }}</li></ul>
     </template>

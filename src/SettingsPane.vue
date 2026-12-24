@@ -246,8 +246,8 @@ onMounted(() => run(load))
           </div>
         </template>
         <template #footer>
-          <UButton type="button" variant="ghost" color="neutral" @click="closeFolderBrowser">취소</UButton>
           <UButton type="button" :disabled="!folders || pickerLoading" @click="selectFolder">이 폴더 선택</UButton>
+          <UButton type="button" variant="ghost" color="neutral" @click="closeFolderBrowser">취소</UButton>
         </template>
       </UModal>
     </template>

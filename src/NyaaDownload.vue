@@ -124,8 +124,8 @@ async function download(hash: string) {
           <p class="m-0 text-sm text-muted">새 토렌트는 등록됐습니다. 삭제하면 qBittorrent에서 이 토렌트와 파일이 지워지고 되돌릴 수 없습니다.</p>
           <p v-if="removeError" role="alert" class="m-0 text-sm text-error">{{ removeError }}</p>
           <div class="mt-3 grid grid-cols-2 gap-2">
-            <UButton size="lg" block variant="outline" color="neutral" :disabled="removing" @click="old = null">그대로 두기</UButton>
             <UButton size="lg" block color="error" :loading="removing" @click="removeOld">파일까지 삭제</UButton>
+            <UButton size="lg" block variant="outline" color="neutral" :disabled="removing" @click="old = null">그대로 두기</UButton>
           </div>
         </div>
       </template>
