@@ -46,6 +46,6 @@ onUnmounted(() => off())
   <UButton v-if="exists" size="sm" variant="soft" icon="i-lucide-clapperboard" @click="open = true">프리뷰 보기</UButton>
   <UBadge v-else-if="label" color="info" variant="subtle" class="tabular-nums">{{ label }}</UBadge>
   <UButton v-else size="sm" variant="soft" color="neutral" icon="i-lucide-download" :loading="busy" @click="add">프리뷰 다운로드</UButton>
-  <span v-if="!exists && entry?.status === 'error'" class="text-xs text-error">실패: {{ entry.message }}</span>
+  <span v-if="!exists && entry?.status === 'error'" :class="['text-xs', /취소[함됨]$/.test(entry.message || '') ? 'text-muted' : 'text-error']">{{ /취소[함됨]$/.test(entry.message || '') ? '' : '실패: ' }}{{ entry.message }}</span>
   <PreviewModal v-if="open" :code="code" :code-key="codeKey" @close="open = false" @deleted="load" />
 </template>

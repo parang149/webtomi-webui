@@ -33,6 +33,8 @@ const act = (it: Item, a: string) => call(`/api/preview/queue/${encodeURICompone
 let off = () => {}
 onMounted(() => { void load(); off = onLive('preview', coalesce(load)) })
 onUnmounted(() => off())
+// 직접 취소했거나 작업 모드를 새로 시작해 취소된 것(오류 아님)
+const cancelled = (m?: string | null) => /취소[함됨]$/.test(m || '')
 </script>
 
 <template>
@@ -53,6 +55,7 @@ onUnmounted(() => off())
         <UBadge v-if="it.status === 'running'" color="info" variant="subtle">받는 중</UBadge>
         <UBadge v-else-if="it.status === 'waiting'" color="neutral" variant="subtle">대기 {{ waitNo(it) }}번째</UBadge>
         <UBadge v-else-if="it.status === 'done'" color="success" variant="subtle">완료</UBadge>
+        <UBadge v-else-if="cancelled(it.message)" color="neutral" variant="subtle">취소됨</UBadge>
         <UBadge v-else color="error" variant="subtle">실패</UBadge>
         <span class="text-sm text-muted tabular-nums min-w-0 !shrink flex-1 truncate">{{ [it.status === 'running' && it.pc, it.source, it.quality, hms(it.duration), mb(it.status === 'done' ? it.size : it.bytes)].filter(Boolean).join(' · ') }}</span>
         <span v-if="it.status === 'running' && it.bytes" class="text-sm font-semibold tabular-nums">{{ speedText(it.speed) }}</span>
@@ -63,7 +66,7 @@ onUnmounted(() => off())
         <UButton v-if="it.status === 'done' || it.status === 'error'" size="sm" variant="ghost" color="neutral" @click="act(it, 'remove')">기록 지우기</UButton>
       </div>
       <UProgress v-if="it.status === 'running'" :model-value="it.pct ?? 0" status />
-      <p v-if="it.message" class="text-sm" :class="it.status === 'error' ? 'text-error' : 'text-muted'">{{ it.message }}</p>
+      <p v-if="it.message" class="text-sm" :class="it.status === 'error' && !cancelled(it.message) ? 'text-error' : 'text-muted'">{{ it.message }}</p>
     </UCard>
     <PreviewModal v-if="playing" :code="playing.code" :code-key="playing.key" @close="playing = undefined" @deleted="load" />
   </div>

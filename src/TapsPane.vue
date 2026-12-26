@@ -271,7 +271,7 @@ const work = ref(false)
 const workList = ref<WorkRef[]>([])
 const workPos = ref(0)
 let workMax = 0, queuedTo = -1, beat: ReturnType<typeof setInterval> | undefined
-const workKind = new Map<string, 'done' | 'hold'>()
+const workKind = ref(new Map<string, 'done' | 'hold'>())
 const heartbeat = (on: boolean) => fetch('/api/preview/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on, keys: on ? [workList.value[workPos.value]?.codeKey, workList.value[workPos.value - 1]?.codeKey].filter(Boolean) : [] }) }).catch(() => null)
 // first: 작업 모드 시작. 서버가 새 목록에 없는 이전 작업 모드 프리뷰를 지우고 받음
 async function queuePreviews(list: WorkRef[], first = false) {
@@ -331,40 +331,111 @@ async function workShow(i: number) {
   const it = d.items[0]
   if (it) showDetail(it)
 }
-async function startWork() {
+// 기록(처리·다운로드 수)은 서버에 하나(work_session.rs): [작업 끝]을 누를 때까지 기기가 바뀌어도 이어지고, 한 번에 한 화면에서만 씀
+type WorkState = { run?: string; resumed?: boolean; done: number; downloads: number; left: number; query: Record<string, string>; owner?: { name: string; at: number } | null; error?: string }
+const workDone = ref(0), workDownloads = ref(0), marking = ref(false), starting = ref(false)
+const workLeft = computed(() => workList.value.length - workKind.value.size)
+const takeover = ref<WorkState | null>(null)
+let run = ''
+const workClient = () => {
+  let id = localStorage.getItem('taps-work-client')
+  if (!id) localStorage.setItem('taps-work-client', id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''))
+  return id
+}
+const deviceName = () => { const u = navigator.userAgent; return /iPhone|iPad|Android/.exec(u)?.[0] || (/Windows/.test(u) ? 'Windows PC' : /Mac/.test(u) ? 'Mac' : '다른 브라우저') }
+async function workCall(action: string, body: Record<string, unknown> = {}): Promise<{ status: number; data: WorkState | null }> {
+  const r = await fetch(`/api/work/${action}`, { method: 'POST', keepalive: action === 'leave', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ run, ...body }) }).catch(() => null)
+  const data = await r?.json().catch(() => null) ?? null
+  if (r?.ok && data) { workDone.value = data.done; workDownloads.value = data.downloads }
+  return { status: r?.status ?? 0, data }
+}
+// 다른 기기가 이어받았으면 이 화면의 작업 모드를 닫음(프리뷰 heartbeat 끄기는 안 보냄: 이어받은 쪽이 씀)
+function lostWork() {
+  if (!work.value) return
+  work.value = false; run = ''; clearInterval(beat); detail.value = null
+  toast.add({ title: '다른 기기에서 작업을 이어받았습니다', description: '기록은 그대로 이어집니다.', color: 'warning' })
+  void fetchPage()
+}
+const workBeat = coalesce(async () => {
+  if (!work.value) return
+  const mine = run, r = await workCall('beat', { left: workLeft.value })
+  if (r.status === 409 && mine === run) lostWork()
+  else if (work.value) void heartbeat(true)
+})
+const offWork = [onLive('work', () => void workBeat()), onLive('sync', () => void workBeat())]
+onBeforeUnmount(() => offWork.forEach(f => f()))
+const workRegistered = (key: string) => { if (work.value) void workCall('download', { key }) }
+async function startWork(take = false) {
+  if (starting.value) return
+  starting.value = true; takeover.value = null
   try {
-    const d = await getPage({ view: 'unread', ids: 'true', page: '1', size: '1' })
-    const list = d.ids || []
-    if (!list.length) { toast.add({ title: '작업할 미확인 작품이 없습니다', color: 'warning' }); return }
-    workList.value = list; workPos.value = 0; workMax = 0; workKind.clear()
+    const { view: _v, page: _p, size: _s, ...query } = Object.fromEntries(params())
+    for (;;) {
+      const { status, data: s } = await workCall('start', { client: workClient(), name: deviceName(), query, take })
+      if (status === 409 && s?.owner) { takeover.value = s; return }
+      if (!s?.run) throw new Error(s?.error || (status === 404 || status === 405 ? '서버를 0.8.37 이상으로 업데이트해야 작업 모드를 쓸 수 있습니다.' : '작업 모드를 시작하지 못했습니다.'))
+      run = s.run
+      const list = (await getPage({ ...s.query, view: 'unread', ids: 'true', page: '1', size: '1' })).ids || []
+      if (!list.length) {
+        await workCall('end'); run = ''
+        if (s.resumed) continue // 예전 작업은 남은 것이 없음 → 지금 필터로 새로
+        toast.add({ title: '작업할 미확인 작품이 없습니다', color: 'warning' }); return
+      }
+      workList.value = list; workPos.value = 0; workMax = 0; workKind.value = new Map()
+      if (s.resumed) toast.add({ title: `이어서 작업합니다 · 처리 ${s.done} · 다운로드 ${s.downloads}`, description: JSON.stringify(Object.entries(s.query).sort()) === JSON.stringify(Object.entries(query).sort()) ? undefined : '처음 시작할 때의 필터·정렬을 씁니다. 바꾸려면 [작업 끝]을 누르고 다시 시작하세요.', color: 'info' })
+      break
+    }
+    const list = workList.value
     const ahead = await fetch('/api/preview').then(r => r.ok ? r.json() : null).then(p => Number(p?.workPages) || 1).catch(() => 1)
     const first = list.slice(0, PER_PAGE * ahead); queuedTo = first.length - 1
-    work.value = true; void heartbeat(true); clearInterval(beat); beat = setInterval(() => void heartbeat(true), 60_000)
+    work.value = true; void workBeat(); clearInterval(beat); beat = setInterval(() => void workBeat(), 60_000)
     void queuePreviews(first, true); queueDb(first, { reset: true })
     await workShow(0)
-  } catch (e) { toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' }) }
+    if (work.value && !detail.value) throw new Error('작품을 불러오지 못했습니다.')
+  } catch (e) {
+    if (work.value) stopWork(); else if (run) { void workCall('leave'); run = '' }
+    toast.add({ title: String(e instanceof Error ? e.message : e), color: 'error' })
+  } finally { starting.value = false }
 }
-function stopWork() { work.value = false; clearInterval(beat); void heartbeat(false); void fetchPage() }
+// 상세창 닫기·다른 화면으로 가기: 기록은 두고 멈추기만
+function stopWork() { work.value = false; clearInterval(beat); void workCall('leave'); run = ''; void heartbeat(false); void fetchPage() }
+// [작업 끝]·모두 처리: 기록을 지움
+async function endWork(all = false) {
+  const { status, data: s } = await workCall('end')
+  if (status === 409) { lostWork(); return }
+  if (status !== 200) { toast.add({ title: s?.error || '작업을 끝내지 못했습니다. 연결을 확인하고 다시 누르세요.', color: 'error' }); return }
+  work.value = false; run = ''; clearInterval(beat); void heartbeat(false); detail.value = null
+  toast.add({ title: all ? '작업할 미확인 작품을 모두 처리했습니다' : '작업을 끝냈습니다', description: `처리 ${s!.done} · 다운로드 ${s!.downloads}`, color: 'success' })
+  void fetchPage()
+}
 async function workMark(kind: 'done' | 'hold') {
-  const it = detail.value; if (!it) return
-  void change(it, kind === 'done' ? { status: 'done', completedAt: Date.now() } : { status: 'reviewing', completedAt: null })
-  workKind.set(it.id, kind)
-  const next = workPos.value + 1
-  if (next > workMax) {
-    workMax = next
-    const old = workList.value[next - 2]
-    if (old?.codeKey && workKind.get(old.id) === 'done') void fetch(`/api/preview/item/${encodeURIComponent(old.codeKey)}`, { method: 'DELETE' }).catch(() => null)
-    if (workList.value[queuedTo + 1]) { queuedTo++; void queuePreviews([workList.value[queuedTo]!]); queueDb([workList.value[queuedTo]!]) }
-  }
-  if (next >= workList.value.length) { toast.add({ title: '작업할 미확인 작품을 모두 처리했습니다', color: 'success' }); detail.value = null; stopWork(); return }
-  workPos.value = next; void heartbeat(true)
-  queueDb([workList.value[next]!], { front: true })
-  await workShow(next)
+  const it = detail.value; if (!it || marking.value) return
+  marking.value = true
+  try {
+    const left = workLeft.value - (workKind.value.has(it.id) ? 0 : 1)
+    const r = await workCall('mark', { id: it.id, kind, left })
+    if (!work.value) return
+    if (r.status === 409) { lostWork(); return }
+    if (r.status !== 200) { toast.add({ title: r.data?.error || '저장하지 못했습니다. 연결을 확인하고 다시 누르세요.', color: 'error' }); return }
+    const saved = change(it, kind === 'done' ? { status: 'done', completedAt: Date.now() } : { status: 'reviewing', completedAt: null })
+    workKind.value.set(it.id, kind)
+    const next = workPos.value + 1
+    if (next > workMax) {
+      workMax = next
+      const old = workList.value[next - 2]
+      if (old?.codeKey && workKind.value.get(old.id) === 'done') void fetch(`/api/preview/item/${encodeURIComponent(old.codeKey)}`, { method: 'DELETE' }).catch(() => null)
+      if (workList.value[queuedTo + 1]) { queuedTo++; void queuePreviews([workList.value[queuedTo]!]); queueDb([workList.value[queuedTo]!]) }
+    }
+    if (next >= workList.value.length) { await saved; await endWork(true); return }
+    workPos.value = next; void heartbeat(true)
+    queueDb([workList.value[next]!], { front: true })
+    await workShow(next)
+  } finally { marking.value = false }
 }
 // [이전]은 바로 앞 작품 하나까지만(그 프리뷰는 남아 있음)
 function workPrev() { if (workPos.value > 0 && workPos.value >= workMax) { workPos.value--; void heartbeat(true); void workShow(workPos.value) } }
 watch(detail, v => { if (!v && work.value) stopWork() })
-onBeforeUnmount(() => { if (work.value) { clearInterval(beat); void heartbeat(false) } })
+onBeforeUnmount(() => { if (work.value) { work.value = false; clearInterval(beat); void workCall('leave'); void heartbeat(false) } })
 const editorOpen = ref(false)
 // 편집 자동완성: 편집 창을 처음 열 때 전체 목록을 한 번 받음
 const allItems = ref<VaultItem[] | null>(null)
@@ -452,7 +523,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
 
     <div class="flex flex-wrap items-center gap-1.5">
       <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; clearSel()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
-      <UButton size="sm" color="primary" variant="soft" icon="i-lucide-play" :disabled="!!detailKey" @click="startWork">작업 모드</UButton>
+      <UButton size="sm" color="primary" variant="soft" icon="i-lucide-play" :disabled="!!detailKey" :loading="starting" @click="startWork()">작업 모드</UButton>
       <SupjavCollect v-if="!selecting" />
       <span v-if="!selecting" class="text-sm text-muted">{{ total.toLocaleString() }}개</span>
       <template v-if="selecting">
@@ -536,12 +607,12 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
             <div v-if="favHits.length" class="flex flex-wrap gap-1.5" aria-label="즐겨찾기">
               <UBadge v-for="f in favHits" :key="f.kind + f.name" size="lg" variant="soft" :color="f.kind === 'actor' ? 'error' : 'primary'">♥ {{ f.name }}</UBadge>
             </div>
-            <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+            <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" :registered="workRegistered" />
             <!-- 다운로드가 걸린 작품만: 완료 누르기 전에 별점 -->
             <div v-if="download?.transfer" class="flex justify-center"><StarRating class="[zoom:1.25]" :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></div>
             <div class="grid grid-cols-2 gap-2">
-              <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" @click="workMark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
-              <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" @click="workMark('hold')">보류</UButton>
+              <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" :disabled="marking" @click="workMark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
+              <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" :disabled="marking" @click="workMark('hold')">보류</UButton>
             </div>
           </template>
           <WorkScreenshots v-if="work && detail.codeKey && (detail.fc2?.screenshots ?? detail.meta?.screenshots)?.length" :key="'s' + detail.codeKey" :code-key="detail.codeKey" :shots="detail.fc2?.screenshots ?? detail.meta?.screenshots ?? []" />
@@ -565,14 +636,26 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
         </div>
       </template>
       <template v-if="work" #footer>
-        <UButton variant="soft" color="neutral" icon="i-lucide-chevron-left" :disabled="workPos === 0 || workPos < workMax" @click="workPrev">이전</UButton>
-        <span class="text-sm tabular-nums">작업 {{ workPos + 1 }} / {{ workList.length }}</span>
-        <UButton variant="soft" color="error" icon="i-lucide-square" @click="detail = null">작업 끝</UButton>
+        <UButton class="shrink-0 whitespace-nowrap" variant="soft" color="neutral" icon="i-lucide-chevron-left" :disabled="marking || workPos === 0 || workPos < workMax" @click="workPrev">이전</UButton>
+        <span class="flex min-w-0 flex-col items-center text-center leading-tight tabular-nums">
+          <b class="text-base">남음 {{ workLeft.toLocaleString() }}</b>
+          <span class="text-xs text-muted flex flex-wrap justify-center gap-x-2"><span class="whitespace-nowrap">처리 {{ workDone.toLocaleString() }} / {{ (workDone + workLeft).toLocaleString() }}</span><span class="whitespace-nowrap">다운로드 {{ workDownloads }}</span></span>
+        </span>
+        <UButton class="shrink-0 whitespace-nowrap" variant="soft" color="error" icon="i-lucide-square" :disabled="marking" @click="endWork()">작업 끝</UButton>
       </template>
       <template v-else-if="detailIndex >= 0" #footer>
         <DetailNav gestures :busy="!!detailKey && detail?.codeKey !== detailKey" :index="navIndex" :total="detailKeys?.length ?? total" @step="stepDetail" />
       </template>
     </WorkDetailModal>
+    <UModal :open="!!takeover" title="다른 기기에서 작업 중입니다" description="여기서 이어서 하면 그 기기의 작업 모드는 연결이 끊깁니다. 기록은 그대로 이어집니다." :ui="{ footer: 'grid grid-cols-2 gap-2' }" @update:open="v => { if (!v) takeover = null }">
+      <template #body>
+        <p v-if="takeover" class="tabular-nums"><b>{{ takeover.owner?.name }}</b> · 처리 {{ takeover.done }} · 남음 {{ takeover.left }}<br><span class="text-sm text-muted">마지막 사용 {{ new Date(takeover.owner?.at || 0).toLocaleString() }}</span></p>
+      </template>
+      <template #footer>
+        <UButton block size="lg" @click="startWork(true)">여기서 이어서 하기</UButton>
+        <UButton block size="lg" variant="outline" color="neutral" @click="takeover = null">취소</UButton>
+      </template>
+    </UModal>
     <ItemEditor v-model:open="editorOpen" :item="detail as any" :busy="!!detail && saving.has(detail.id)" :suggest="suggest" :img-src="ppThumb" @save="saveItem" />
     <UModal v-model:open="editOpen" title="메모 / 태그" :description="showTitle(editing) || '(제목 없음)'">
       <template #body>

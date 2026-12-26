@@ -4,7 +4,7 @@ import { coalesce, onLive } from './live'
 import NyaaPath from './NyaaPath.vue'
 import NyaaProgress from './NyaaProgress.vue'
 import { nyaa, titleColor, type SearchHit, type Slot, type Result, type Transfer } from './nyaa'
-const props = defineProps<{ codeKey: string; hit?: SearchHit; /** 이미 파일이 있음: 받기 칸을 버튼 뒤에 숨김 */ owned?: boolean }>()
+const props = defineProps<{ codeKey: string; hit?: SearchHit; /** 이미 파일이 있음: 받기 칸을 버튼 뒤에 숨김 */ owned?: boolean; /** 토렌트가 새로 등록됐을 때(다음 작품으로 넘어간 뒤에도 부르게 emit 대신 함수로) */ registered?: (key: string) => void }>()
 // 일반 nyaa.si 토렌트는 품번이 없어 '다른 토렌트' 대신 같은 것을 다시 받기만
 const plain = !!props.hit?.torrent.startsWith('nyaa-')
 const warning = ref('')
@@ -82,7 +82,7 @@ async function download(hash: string) {
     results.value = undefined
     selected.value = undefined
     if (res.status === 'unknown') error.value = '전송 확인 불가 · qBittorrent 목록을 확인하세요.'
-    else { again.value = false; removeError.value = ''; old.value = res.old ?? null; await refresh() }
+    else { props.registered?.(props.codeKey); again.value = false; removeError.value = ''; old.value = res.old ?? null; await refresh() }
   } catch (e) { error.value = String(e) }
   finally { sending.value = '' }
 }
