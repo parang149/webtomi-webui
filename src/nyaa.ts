@@ -6,7 +6,7 @@ export type SearchHit = Result & { torrent: string; uploader?: string; sourcePag
 export const titleColor = (item: Result) => item.kind === 'trusted' ? 'text-success' : item.kind === 'remake' ? 'text-error' : ''
 
 export type Transfer = {
-  done?: boolean; key: string; path: string; state: string; added: number
+  done?: boolean; key: string; /** 품번 없는 것만 */ name?: string; path: string; state: string; added: number
   progress: number | null; speed: number | null; eta: number | null
 }
 export async function nyaa<T>(action: 'uploader' | 'settings' | 'browse' | 'work' | 'search' | 'test' | 'dirs' | 'add' | 'remove-old' | 'add-selected' | 'marked' | 'view' | 'progress' | 'discover' | 'videos' | 'clear', body?: object | string, signal?: AbortSignal): Promise<T> {

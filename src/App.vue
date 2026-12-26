@@ -333,6 +333,7 @@ function openEhentai(item: EhentaiGallery, pages: number, token: string) {
 }
 const toonError = ref('')
 const comicSite = storedOption('comic-site', ['toon', 'wolf'], 'toon')
+const nyaaSite = storedOption('nyaa-site', ['sukebei', 'nyaa'], 'sukebei')
 let openingToon = false
 async function openToon(info: ToonSeriesInfo | ToonBook, episode: ToonEpisode | { id: number; title: string }) {
   if (openingToon) return
@@ -462,7 +463,8 @@ onUnmounted(() => {
         </ul>
       </nav>
       <EqualTabs v-if="tab === 'search' || tab === 'ehentai' || tab === 'toon' || tab === 'nyaa'" class="search-tabs" label="검색 출처" :model-value="tab" :items="[{ label: 'Hitomi', value: 'search', avatar: { src: '/hitomi-favicon.png', size: '3xs' } }, { label: 'E-Hentai', value: 'ehentai', avatar: { src: '/ehentai-favicon.png', size: '3xs' } }, { label: '만화', value: 'toon', icon: 'i-lucide-book-open' }, { label: 'Nyaa', value: 'nyaa', icon: 'i-lucide-magnet' }]" @update:model-value="value => { if (value === 'search' || value === 'ehentai' || value === 'toon' || value === 'nyaa') changeTab(value) }" />
-      <KeepAlive><NyaaSearch v-if="tab === 'nyaa'" /></KeepAlive>
+      <EqualTabs v-if="tab === 'nyaa'" class="search-tabs" label="Nyaa 사이트" :model-value="nyaaSite" :items="[{ label: 'Sukebei', value: 'sukebei' }, { label: 'Nyaa', value: 'nyaa' }]" @update:model-value="value => { if (value === 'sukebei' || value === 'nyaa') nyaaSite = value }" />
+      <KeepAlive><NyaaSearch v-if="tab === 'nyaa'" :key="nyaaSite" :site="nyaaSite" /></KeepAlive>
       <TapsPane v-if="tab === 'taps' && tapsEnabled" />
       <RedditPane v-if="tab === 'reddit' && redditStatus?.config.enabled" @reading="value => { redditReading = value; emit('reading', value) }" />
       <Transition name="tab-fade">

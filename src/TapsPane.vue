@@ -30,7 +30,7 @@ const emit = defineEmits<{ close: [message?: string]; select: [key: string] }>()
 type Fields = Parameters<typeof editTaps>[1]
 const PER_PAGE = 50
 const STATUS: Record<string, string> = { unread: '미확인', reviewing: '보류', done: '완료' }
-const SORTS = [{ label: '최신순', value: 'newest', desc: true }, { label: '다운로드순', value: 'downloaded', desc: true }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent', desc: true }, { label: '별점순', value: 'rating', desc: true }]
+const SORTS = [{ label: '업로드순', value: 'newest', desc: true }, { label: '다운로드순', value: 'downloaded', desc: true }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent', desc: true }, { label: '별점순', value: 'rating', desc: true }]
 const SOURCES = [{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }, { label: '파일 있음', value: 'files' }, { label: '받았는데 파일 없음', value: 'nofiles' }]
 
 // 서버가 거르고 정렬해서 한 쪽만 줌(docs/server-paging-plan.md). 필터·검색어·정렬은 [검색]을 눌러야 적용, 상태 탭·받음 여부·쪽은 바로.

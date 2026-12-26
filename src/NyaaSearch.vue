@@ -15,15 +15,25 @@ import NyaaDbJob from './NyaaDbJob.vue'
 import NyaaBatch from './NyaaBatch.vue'
 import NyaaPlay from './NyaaPlay.vue'
 
+// site: sukebei(품번·작품 정보와 이어짐) / nyaa(일반 nyaa.si, 검색·받기만)
+const props = withDefaults(defineProps<{ site?: 'sukebei' | 'nyaa' }>(), { site: 'sukebei' })
+const plain = props.site === 'nyaa'
 const input = ref('')
-const categories = [
+const categories = (plain ? [
+  ['0_0','전체 카테고리'], ['1_0','애니'], ['1_1','애니 - AMV'], ['1_2','애니 - 영어'], ['1_3','애니 - 그 밖의 언어'], ['1_4','애니 - Raw'],
+  ['2_0','음악'], ['2_1','음악 - 무손실'], ['2_2','음악 - 손실'],
+  ['3_0','책'], ['3_1','책 - 영어'], ['3_2','책 - 그 밖의 언어'], ['3_3','책 - Raw'],
+  ['4_0','실사'], ['4_1','실사 - 영어'], ['4_2','실사 - 아이돌/PV'], ['4_3','실사 - 그 밖의 언어'], ['4_4','실사 - Raw'],
+  ['5_0','사진'], ['5_1','사진 - 그래픽'], ['5_2','사진 - 사진'],
+  ['6_0','소프트웨어'], ['6_1','소프트웨어 - 앱'], ['6_2','소프트웨어 - 게임'],
+] : [
   ['0_0','전체 카테고리'], ['1_0','Art'], ['1_1','Art - Anime'], ['1_2','Art - Doujinshi'],
   ['1_3','Art - Games'], ['1_4','Art - Manga'], ['1_5','Art - Pictures'],
   ['2_0','Real Life'], ['2_1','Real Life - Photobooks and Pictures'], ['2_2','Real Life - Videos'],
-].map(([value,label]) => ({ value, label }))
+]).map(([value,label]) => ({ value, label }))
 const category = ref('0_0')
 const trusted = ref(false)
-const filters = computed(() => ({ category: category.value, trusted: trusted.value }))
+const filters = computed(() => ({ category: category.value, trusted: trusted.value, ...(plain ? { site: props.site } : {}) }))
 const query = ref('')
 const page = ref(1)
 const pages = ref(1)
@@ -215,7 +225,7 @@ function touchEnd(e: TouchEvent) {
   if (step) move(step)
 }
 let offMarks: (() => void)[] = []
-const storageKey = 'nyaa-search-v1'
+const storageKey = plain ? 'nyaa-search-plain-v1' : 'nyaa-search-v1'
 let visible = false
 let previousDetail: string | undefined
 let position = 0
@@ -358,10 +368,10 @@ watch(selected, (hit, _, cleanup) => {
           {{ selecting ? '선택 종료' : '선택' }}
         </UButton>
         <span v-if="results" class="text-sm text-muted break-all">{{ query || '최신 목록' }} · {{ results.length }}건</span>
-        <NyaaDbJob ref="dbJob" v-model:busy="dbBusy" class="grow basis-80" />
+        <NyaaDbJob v-if="!plain" ref="dbJob" v-model:busy="dbBusy" class="grow basis-80" />
       </div>
     <template v-if="results">
-      <NyaaBatch v-if="selecting" v-model:running="batching" :items="chosen" :disabled="busy" :db-busy="dbBusy" @started="dbJob?.read()" @clear="checked.clear()" />
+      <NyaaBatch v-if="selecting" :plain="plain" v-model:running="batching" :items="chosen" :disabled="busy" :db-busy="dbBusy" @started="dbJob?.read()" @clear="checked.clear()" />
       <UTable :data="results" :columns="selecting ? tableColumns : columns" caption="Nyaa 검색 결과" empty="검색 결과가 없습니다."
         :meta="{ class: { tr: row => status(row.original)?.row ?? '' } }"
         class="min-w-0 overflow-x-auto" :ui="{ base: 'min-w-[740px] w-full', th: 'px-2 bg-elevated', td: 'px-2 py-3 text-sm' }">
@@ -395,9 +405,9 @@ watch(selected, (hit, _, cleanup) => {
     <WorkDetailModal :open="!!selected" :title-class="selected && nameClass(selected)" :title="work?.fc2?.title || work?.meta?.title || (work && titleOf(work)) || selected?.code || '토렌트 상세'" @update:open="open => { if (!open) selected = undefined }">
       <template #body>
         <div v-if="selected" ref="detailBody" class="fc2-g" @touchstart.passive="touchStart" @touchend.passive="touchEnd">
-          <WorkSummary :item="work" :code="selected.code" :image="thumb" copy-labels>
+          <WorkSummary v-if="!plain" :item="work" :code="selected.code" :image="thumb" copy-labels>
             <template v-if="selected.code && !download?.transfer?.done" #shots><PreviewButton :key="'p' + selected.key" :code="selected.code" :code-key="selected.key" /></template>
-            <template v-if="download?.transfer?.done || work?.url" #side>
+            <template v-if="!plain && (download?.transfer?.done || work?.url)" #side>
             <div class="flex flex-wrap gap-2">
               <UButton v-if="work?.url && /^https?:/.test(work.url)" :to="work.url" target="_blank" icon="i-lucide-external-link" variant="soft">새 탭에서 열기</UButton>
               <NyaaPlay v-if="download?.transfer?.done" :key="selected.key" :code-key="selected.key" />

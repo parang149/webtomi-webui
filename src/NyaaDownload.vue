@@ -5,6 +5,8 @@ import NyaaPath from './NyaaPath.vue'
 import NyaaProgress from './NyaaProgress.vue'
 import { nyaa, titleColor, type SearchHit, type Slot, type Result, type Transfer } from './nyaa'
 const props = defineProps<{ codeKey: string; hit?: SearchHit; /** 이미 파일이 있음: 받기 칸을 버튼 뒤에 숨김 */ owned?: boolean }>()
+// 일반 nyaa.si 토렌트는 품번이 없어 '다른 토렌트' 대신 같은 것을 다시 받기만
+const plain = !!props.hit?.torrent.startsWith('nyaa-')
 const warning = ref('')
 const selected = ref<Slot>()
 const results = ref<Result[]>()
@@ -95,9 +97,9 @@ async function download(hash: string) {
       <NyaaProgress :items="[transfer]" />
     </template>
     <template v-else-if="again || (transfer === null && !owned)">
-    <div class="flex items-center justify-between gap-2"><h3 class="font-semibold">{{ again ? '다른 토렌트 받기' : '다운로드' }}</h3>
+    <div class="flex items-center justify-between gap-2"><h3 class="font-semibold">{{ again ? (plain ? '다시 받기' : '다른 토렌트 받기') : '다운로드' }}</h3>
       <UButton v-if="again" size="xs" variant="ghost" color="neutral" :disabled="!!sending" @click="stopAgain">그만두기</UButton></div>
-    <NyaaPath :busy="!!sending" :selected="selected" @choose="choose" />
+    <NyaaPath :remember="hit ? (plain ? 'nyaa' : 'sukebei') : undefined" :busy="!!sending" :selected="selected" @choose="choose" />
     <UButton v-if="hit && selected" :disabled="!selected.path.trim()" class="detail-action justify-self-start" icon="i-lucide-download" :loading="!!sending" @click="download(hit.hash)">다운로드</UButton>
     <p v-if="loading" role="status">Sukebei 검색 중…</p>
     <p v-if="error" role="alert" class="text-error">{{ error }}</p>
@@ -115,7 +117,7 @@ async function download(hash: string) {
       </div>
     </template>
     </template>
-    <UButton v-if="!again && (transfer || (transfer === null && owned))" class="justify-self-start" size="sm" variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="start">다른 토렌트 받기</UButton>
+    <UButton v-if="!again && !(plain && transfer && !transfer.done) && (transfer || (transfer === null && owned))" class="justify-self-start" size="sm" variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="start">{{ plain ? '다시 받기' : '다른 토렌트 받기' }}</UButton>
     <UModal :open="!!old" title="예전에 받은 것은 어떻게 할까요?" :ui="{ content: 'w-[min(420px,calc(100%-32px))] max-w-none rounded-2xl' }" @update:open="v => { if (!v && !removing) old = null }">
       <template #content>
         <div class="grid gap-2 p-5">

@@ -4,7 +4,7 @@ import { nyaa, type SearchHit, type Slot } from './nyaa'
 import NyaaPath from './NyaaPath.vue'
 import PreviewMany from './PreviewMany.vue'
 
-const props = defineProps<{ items: SearchHit[]; disabled: boolean; dbBusy: boolean }>()
+const props = defineProps<{ items: SearchHit[]; disabled: boolean; dbBusy: boolean; /** 일반 nyaa: 품번·DB·프리뷰 없음 */ plain?: boolean }>()
 const emit = defineEmits<{ clear: []; started: [] }>()
 const pathOpen = ref(false)
 const slot = ref<Slot>()
@@ -76,18 +76,18 @@ async function run(destination?: Slot) {
   <div class="flex flex-wrap items-center gap-2">
     <span class="text-sm">선택 {{ items.length }}건</span>
     <UButton size="sm" icon="i-lucide-download" :disabled="disabled || running || !items.length" @click="start">선택 다운로드</UButton>
-    <UButton size="sm" variant="soft" icon="i-lucide-refresh-cw" :disabled="disabled || dbBusy || running || !coded.length" @click="run()">선택 DB 갱신</UButton>
-    <PreviewMany :items="coded.map(h => ({ code: h.code!, key: h.key }))" :disabled="disabled || running" @done="emit('clear')" />
+    <UButton v-if="!plain" size="sm" variant="soft" icon="i-lucide-refresh-cw" :disabled="disabled || dbBusy || running || !coded.length" @click="run()">선택 DB 갱신</UButton>
+    <PreviewMany v-if="!plain" :items="coded.map(h => ({ code: h.code!, key: h.key }))" :disabled="disabled || running" @done="emit('clear')" />
     <span role="status" class="text-sm text-muted">{{ status }}</span>
   </div>
   <details v-if="failed.length" class="text-sm text-error">
     <summary>실패 또는 확인 필요 {{ failed.length }}건</summary>
     <p v-for="(msg,i) in failed" :key="i" class="break-all">{{ msg }}</p>
   </details>
-  <UModal v-model:open="pathOpen" title="선택 다운로드" description="같은 품번은 목록의 첫 항목만 등록하며 이미 받은 항목은 제외합니다.">
+  <UModal v-model:open="pathOpen" title="선택 다운로드" :description="plain ? '이미 받은 토렌트는 제외합니다.' : '같은 품번은 목록의 첫 항목만 등록하며 이미 받은 항목은 제외합니다.'">
     <template #body>
       <div class="grid gap-3">
-        <NyaaPath :selected="slot" @choose="slot = $event" />
+        <NyaaPath :remember="plain ? 'nyaa' : 'sukebei'" :selected="slot" @choose="slot = $event" />
         <p v-if="slot?.path.trim()">선택 {{ items.length }}건 중 최대 {{ unique.length }}건을 이 경로에 다운로드할까요?</p>
       </div>
     </template>

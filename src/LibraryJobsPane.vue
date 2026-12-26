@@ -43,7 +43,7 @@ onUnmounted(() => { stopped = true; for (const f of offs) f() })
 
 <template>
   <div class="grid gap-3 my-3">
-    <NyaaDbJob work active-only title="작업 모드 DB" />
+    <NyaaDbJob work active-only title="작업 모드·탭 보관 DB" />
     <NyaaDbJob active-only title="선택 DB 갱신" />
   </div>
   <h2>라이브러리 작업</h2>

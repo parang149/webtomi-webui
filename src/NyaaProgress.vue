@@ -22,7 +22,7 @@ function eta(seconds: number | null) {
   const m = Math.floor(seconds / 60)
   return m < 60 ? `${m}분 ${seconds % 60}초` : `${Math.floor(m / 60)}시간 ${m % 60}분`
 }
-const headers = { key: '품번', progress: '진행률', path: '저장 경로', state: '상태', added: '추가 날짜' }
+const headers = { key: '품번·이름', progress: '진행률', path: '저장 경로', state: '상태', added: '추가 날짜' }
 const columns = [
   { accessorKey: 'key', header: headers.key },
   { accessorKey: 'progress', header: headers.progress },
@@ -84,7 +84,7 @@ const ui = {
       <span v-else>{{ label }}</span>
     </template>
     <template #key-cell="{ row }">
-      <span v-if="row.original.key.startsWith('nyaa:')" class="text-muted" :title="row.original.key">품번 없음 · {{ row.original.key.slice(5, 13) }}</span>
+      <span v-if="row.original.key.startsWith('nyaa:')" :class="row.original.name ? 'text-left line-clamp-3 break-all' : 'text-muted'" :title="row.original.name || row.original.key">{{ row.original.name || '품번 없음 · ' + row.original.key.slice(5, 13) }}</span>
       <button v-else-if="summary" type="button" class="cursor-pointer text-primary hover:underline"
         :aria-label="row.original.key + ' 상세 보기'" @click="emit('detail', row.original.key, rows.map(t => t.key).filter(key => !key.startsWith('nyaa:')))">{{ row.original.key }}</button>
       <span v-else>{{ row.original.key }}</span>
