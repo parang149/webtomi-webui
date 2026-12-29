@@ -7,7 +7,7 @@ import PreviewModal from './PreviewModal.vue'
 import PreviewUsage from './PreviewUsage.vue'
 import PreviewTarget from './PreviewTarget.vue'
 import { speedText } from './preview-speed'
-type Item = { code: string; key: string; status: 'waiting' | 'running' | 'done' | 'error'; pct?: number; bytes?: number; size?: number; source?: string; quality?: string; duration?: number; pc?: string | null; speed?: number; message?: string | null; at?: number; doneAt?: number }
+type Item = { code: string; key: string; status: 'waiting' | 'running' | 'done' | 'error'; pct?: number; bytes?: number; size?: number; source?: string; quality?: string; duration?: number; pc?: string | null; speed?: number; message?: string | null; full?: boolean; folder?: string; cd?: number; cds?: number; at?: number; doneAt?: number }
 const items = ref<Item[]>([])
 const paused = ref(false)
 const data = ref<any>()
@@ -17,8 +17,10 @@ const playing = ref<Item>()
 const toast = useToast()
 const mb = (n?: number) => n ? `${(n / 1048576).toFixed(0)}MB` : ''
 const ORDER = { running: 0, waiting: 1, error: 2, done: 3 }
-const sorted = computed(() => [...items.value].sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.status === 'waiting' ? 0 : (b.doneAt ?? 0) - (a.doneAt ?? 0))))
-const waitNo = (it: Item) => items.value.filter(x => x.status === 'waiting').indexOf(it) + 1
+const sorted = computed(() => [...items.value].sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.status === 'waiting' ? +!!b.full - +!!a.full : (b.doneAt ?? 0) - (a.doneAt ?? 0))))
+// 본편을 프리뷰보다 먼저 받음
+const waiting = computed(() => items.value.filter(x => x.status === 'waiting').sort((a, b) => +!!b.full - +!!a.full))
+const waitNo = (it: Item) => waiting.value.indexOf(it) + 1
 async function load() {
   const d = await fetch('/api/preview').then(r => r.ok ? r.json() : null).catch(() => null)
   if (d) fill(d)
@@ -50,9 +52,10 @@ const cancelled = (m?: string | null) => /취소[함됨]$/.test(m || '')
     <UAlert v-if="blocked && !paused" color="warning" variant="soft" icon="i-lucide-circle-alert" :description="blocked" />
     <p v-if="!items.length" class="text-muted">받을 프리뷰가 없습니다. 본편이 없는 작품의 상세창에서 [프리뷰 다운로드]를 누르세요.</p>
     <UCard v-for="it in sorted" :key="it.key" :ui="{ body: 'p-3 sm:p-3 grid gap-2' }">
-      <div class="flex items-center gap-2 [&>*]:shrink-0">
+      <div class="flex flex-wrap items-center gap-2 [&>*]:shrink-0">
         <UBadge color="primary" variant="soft">{{ it.code }}</UBadge>
-        <UBadge v-if="it.status === 'running'" color="info" variant="subtle">받는 중</UBadge>
+        <UBadge v-if="it.full" color="warning" variant="soft">본편</UBadge>
+        <UBadge v-if="it.status === 'running'" color="info" variant="subtle">{{ it.full && (it.cds ?? 1) > 1 && !it.message ? `${it.cd}/${it.cds} ` : '' }}받는 중</UBadge>
         <UBadge v-else-if="it.status === 'waiting'" color="neutral" variant="subtle">대기 {{ waitNo(it) }}번째</UBadge>
         <UBadge v-else-if="it.status === 'done'" color="success" variant="subtle">완료</UBadge>
         <UBadge v-else-if="cancelled(it.message)" color="neutral" variant="subtle">취소됨</UBadge>
@@ -62,10 +65,11 @@ const cancelled = (m?: string | null) => /취소[함됨]$/.test(m || '')
         <UButton v-if="it.status === 'running'" size="sm" variant="soft" color="error" @click="act(it, 'cancel')">취소</UButton>
         <UButton v-if="it.status === 'waiting'" size="sm" variant="soft" color="neutral" @click="act(it, 'remove')">목록에서 빼기</UButton>
         <UButton v-if="it.status === 'error'" size="sm" variant="soft" @click="act(it, 'retry')">다시 받기</UButton>
-        <UButton v-if="it.status === 'done'" size="sm" variant="soft" icon="i-lucide-clapperboard" @click="playing = it">프리뷰 보기</UButton>
+        <UButton v-if="it.status === 'done' && !it.full" size="sm" variant="soft" icon="i-lucide-clapperboard" @click="playing = it">프리뷰 보기</UButton>
         <UButton v-if="it.status === 'done' || it.status === 'error'" size="sm" variant="ghost" color="neutral" @click="act(it, 'remove')">기록 지우기</UButton>
       </div>
       <UProgress v-if="it.status === 'running'" :model-value="it.pct ?? 0" status />
+      <p v-if="it.full && it.folder && it.status !== 'running'" class="text-sm text-muted break-all">{{ it.folder }}</p>
       <p v-if="it.message" class="text-sm" :class="it.status === 'error' && !cancelled(it.message) ? 'text-error' : 'text-muted'">{{ it.message }}</p>
     </UCard>
     <PreviewModal v-if="playing" :code="playing.code" :code-key="playing.key" @close="playing = undefined" @deleted="load" />

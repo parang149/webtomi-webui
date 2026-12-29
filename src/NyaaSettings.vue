@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { nyaa, type NyaaSettings } from './nyaa'
 import FolderRow from './FolderRow.vue'
+import { serverDirs } from './server-dirs'
 
 const config = ref<NyaaSettings>()
 const password = ref('')
@@ -12,11 +13,6 @@ function listDirs(path: string) {
   return nyaa<{ path: string; parent: string | null; dirs: { name: string; path: string }[] }>('dirs', {
     url: config.value?.url, username: config.value?.username, password: password.value, path,
   })
-}
-async function serverDirs(path: string) {
-  const response = await fetch('/api/fs/dirs?path=' + encodeURIComponent(path))
-  if (!response.ok) throw new Error('서버 폴더를 열 수 없습니다.')
-  return response.json()
 }
 onMounted(async () => {
   try { config.value = await nyaa<NyaaSettings>('settings') }

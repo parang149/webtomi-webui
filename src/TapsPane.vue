@@ -516,7 +516,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
         <USelect v-model="minRating" size="md" :items="minRatingItems" class="w-32" aria-label="최저 별점">
           <template #item-trailing="{ item }"><span class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
-        <SortSelect v-model="sort" v-model:direction="sortDir" size="md" :options="SORTS" class="w-32" label="정렬" />
+        <div class="w-32"><SortSelect v-model="sort" v-model:direction="sortDir" size="md" :options="SORTS" label="정렬" /></div>
       </div>
       <FacetBar v-model="facet" :counts="res?.facets" storage-key="taps-facet" :favorites="favs" :fav-kinds="['tag', 'actor']" @fav="setFav" />
     </FilterFold>
@@ -607,11 +607,11 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
             <div v-if="favHits.length" class="flex flex-wrap gap-1.5" aria-label="즐겨찾기">
               <UBadge v-for="f in favHits" :key="f.kind + f.name" size="lg" variant="soft" :color="f.kind === 'actor' ? 'error' : 'primary'">♥ {{ f.name }}</UBadge>
             </div>
-            <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" :registered="workRegistered" />
+            <NyaaDownload ref="download" v-if="detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code="detail.code ?? undefined" :code-key="detail.codeKey" :registered="workRegistered" />
             <!-- 다운로드가 걸린 작품만: 완료 누르기 전에 별점 -->
-            <div v-if="download?.transfer" class="flex justify-center"><StarRating class="[zoom:1.25]" :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></div>
+            <div v-if="download?.taken" class="flex justify-center"><StarRating class="[zoom:1.25]" :model-value="detail.rating ?? null" label="별점" @update:model-value="v => rate(detail!, v)" /></div>
             <div class="grid grid-cols-2 gap-2">
-              <UButton size="lg" block :icon="download?.transfer ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" :disabled="marking" @click="workMark('done')">{{ download?.transfer ? '완료' : '넘기기' }}</UButton>
+              <UButton size="lg" block :icon="download?.taken ? 'i-lucide-check' : 'i-lucide-skip-forward'" color="success" variant="solid" :disabled="marking" @click="workMark('done')">{{ download?.taken ? '완료' : '넘기기' }}</UButton>
               <UButton size="lg" block icon="i-lucide-pause" variant="solid" class="bg-amber-500 hover:bg-amber-600 text-black" :disabled="marking" @click="workMark('hold')">보류</UButton>
             </div>
           </template>
@@ -631,7 +631,7 @@ onBeforeUnmount(() => { offVault(); offSync(); if (!props.detailKey && res.value
             <DbCollectButtons :key="detail.codeKey" :info="work ? { recentMissing: true } : detail" :code-key="detail.codeKey" :code="detail.code || detail.codeKey"
               :fc2="/^\d+$/.test(detail.codeKey)" @changed="live" />
           </div>
-          <NyaaDownload ref="download" v-if="!work && detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code-key="detail.codeKey" />
+          <NyaaDownload ref="download" v-if="!work && detail.codeKey && !detail.deletedAt" :key="detail.codeKey" :code="detail.code ?? undefined" :code-key="detail.codeKey" />
           <p v-else-if="!work && !detail.deletedAt" class="text-muted">다운로드하려면 편집에서 품번을 입력하세요.</p>
         </div>
       </template>

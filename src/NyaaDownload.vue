@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import NyaaPath from './NyaaPath.vue'
 import NyaaProgress from './NyaaProgress.vue'
+import SupjavFull from './SupjavFull.vue'
 import { nyaa, titleColor, type SearchHit, type Slot, type Result, type Transfer } from './nyaa'
-const props = defineProps<{ codeKey: string; hit?: SearchHit; /** 이미 파일이 있음: 받기 칸을 버튼 뒤에 숨김 */ owned?: boolean; /** 토렌트가 새로 등록됐을 때(다음 작품으로 넘어간 뒤에도 부르게 emit 대신 함수로) */ registered?: (key: string) => void }>()
+const props = defineProps<{ codeKey: string; /** supjav에서 받을 때 쓸 품번(없으면 codeKey) */ code?: string; hit?: SearchHit; /** 이미 파일이 있음: 받기 칸을 버튼 뒤에 숨김 */ owned?: boolean; /** 토렌트가 새로 등록됐을 때(다음 작품으로 넘어간 뒤에도 부르게 emit 대신 함수로) */ registered?: (key: string) => void }>()
 // 일반 nyaa.si 토렌트는 품번이 없어 '다른 토렌트' 대신 같은 것을 다시 받기만
 const plain = !!props.hit?.torrent.startsWith('nyaa-')
 const warning = ref('')
@@ -13,7 +14,10 @@ const results = ref<Result[]>()
 const loading = ref(false)
 const sending = ref('')
 const transfer = ref<Transfer | null>()
-defineExpose({ transfer })
+const full = ref<InstanceType<typeof SupjavFull>>()
+/** 토렌트든 supjav든 받기로 한 작품인지 */
+const taken = computed(() => !!transfer.value || !!full.value?.active)
+defineExpose({ transfer, taken })
 const error = ref('')
 // 다른 토렌트로 다시 받기: 등록된 뒤 예전 것을 지울지 물어봄
 const again = ref(false)
@@ -118,6 +122,7 @@ async function download(hash: string) {
     </template>
     </template>
     <UButton v-if="!again && !(plain && transfer && !transfer.done) && (transfer || (transfer === null && owned))" class="justify-self-start" size="sm" variant="soft" color="neutral" icon="i-lucide-refresh-cw" @click="start">{{ plain ? '다시 받기' : '다른 토렌트 받기' }}</UButton>
+    <SupjavFull v-if="!plain && codeKey" ref="full" :key="codeKey" :code="code || hit?.code || codeKey" :code-key="codeKey" :registered="registered" />
     <UModal :open="!!old" title="예전에 받은 것은 어떻게 할까요?" :ui="{ content: 'w-[min(420px,calc(100%-32px))] max-w-none rounded-2xl' }" @update:open="v => { if (!v && !removing) old = null }">
       <template #content>
         <div class="grid gap-2 p-5">

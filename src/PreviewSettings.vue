@@ -2,6 +2,7 @@
 // 설정 › FC2 › 프리뷰(docs/preview-plan.md)
 import { onMounted, ref } from 'vue'
 import FolderRow from './FolderRow.vue'
+import { makeServerDir, serverDirs } from './server-dirs'
 import PreviewUsage from './PreviewUsage.vue'
 import PreviewTarget from './PreviewTarget.vue'
 const dir = ref(''), defaultDir = ref(''), quality = ref('720'), autoDelete = ref('off'), autoPlay = ref(false), count = ref(0), size = ref(0)
@@ -13,21 +14,16 @@ const QUALITY = [{ label: '원본(가장 높은 화질)', value: 'src' }, { labe
 const AUTO = [{ label: '지우지 않음', value: 'off' }, { label: '본편 다운로드 시작 때(토렌트 등록 확인)', value: 'download' }, { label: '본편 라이브러리 등록 후(스캔에서 파일 확인)', value: 'library' }]
 function fill(d: any) {
   if (!d) return
-  dir.value = d.settings?.dir ?? ''; defaultDir.value = d.defaultDir ?? ''; quality.value = d.settings?.quality ?? '720'
+  dir.value = d.settings?.dir ?? ''; defaultDir.value = (d.defaultDir ?? '').replace(/^\\\\\?\\(?!UNC)/, ''); quality.value = d.settings?.quality ?? '720'
   autoDelete.value = d.settings?.autoDelete ?? 'off'; autoPlay.value = !!d.settings?.autoPlay; count.value = d.count ?? 0; size.value = d.size ?? 0
   limitGb.value = savedLimit.value = d.limitGb ?? 100; keepDays.value = d.settings?.keepDays ?? 0; keepHold.value = !!d.settings?.keepHold; parallel.value = d.parallel ?? 2; workPages.value = d.workPages ?? 1
 }
 onMounted(async () => { const d = await fetch('/api/preview').then(r => r.ok ? r.json() : null).catch(() => null); data.value = d; fill(d) })
-async function listDirs(path: string) {
-  const r = await fetch(`/api/fs/dirs?path=${encodeURIComponent(path || defaultDir.value)}`)
-  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '폴더를 열 수 없습니다.')
-  return r.json()
-}
 async function save() {
   const r = await fetch('/api/preview/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir: dir.value, quality: quality.value, autoDelete: autoDelete.value, autoPlay: autoPlay.value, limitGb: limitGb.value ?? 100, keepDays: keepDays.value ?? 0, keepHold: keepHold.value, parallel: parallel.value ?? 2, workPages: workPages.value ?? 1 }) }).catch(() => null)
   const d = await r?.json().catch(() => null)
   if (!r?.ok) { toast.add({ title: d?.error || '저장하지 못했습니다', color: 'error' }); return }
-  fill(d); toast.add({ title: '저장했습니다', color: 'success' })
+  data.value = d; fill(d); toast.add({ title: '저장했습니다', color: 'success' })
 }
 async function purge() {
   confirm.value = false
@@ -44,8 +40,9 @@ async function purge() {
     <p class="text-sm text-muted">본편이 없는 작품을 확장이 nJAV(없으면 supjav)에서 받아 저장합니다. 지금 {{ count }}개</p>
     <PreviewUsage :size="size" :limit="savedLimit" />
     <UFormField label="저장 폴더" :help="`비우면 ${defaultDir} (컨테이너에 /preview를 따로 연결하면 그곳)`">
-      <FolderRow path-only :path="dir" :busy="false" :browse="listDirs" @update:path="dir = $event" />
+      <FolderRow path-only :path="dir" :busy="false" :start="defaultDir" :browse="serverDirs" :create="makeServerDir" @update:path="dir = $event" />
     </UFormField>
+    <p v-if="data?.clash" role="alert" class="text-sm text-error break-all">{{ data.clash }}</p>
     <UFormField label="화질"><USelect v-model="quality" :items="QUALITY" class="w-full sm:w-72" /></UFormField>
     <UFormField label="받을 PC" help="고르면 바로 저장됩니다. 고른 PC가 꺼져 있으면 켜질 때까지 기다립니다."><PreviewTarget :data="data" @saved="d => data = d" /></UFormField>
     <div class="flex flex-wrap gap-3">

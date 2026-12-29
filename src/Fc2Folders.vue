@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { coalesce, onLive } from './live'
 import { editTaps } from './vault-client'
 import FolderRow from './FolderRow.vue'
+import { makeServerDir, serverDirs } from './server-dirs'
 import MetaTubeSettings from './MetaTubeSettings.vue'
 const toast = useToast()
 // db: DB 모드의 DB 제작 폴더(라이브러리에 안 보이고 스캔만, docs/fc2-db-mode-plan.md)
@@ -67,12 +68,6 @@ async function startScan() {
 const add = () => roots.value.push({ name: roots.value.length ? `폴더 ${roots.value.length + 1}` : '미분류', path: '', enabled: true })
 const remove = (i: number) => roots.value.splice(i, 1)
 
-async function listDirs(path: string) {
-  const r = await fetch(`/api/fs/dirs?path=${encodeURIComponent(path)}`)
-  if (!r.ok) throw new Error(await errorOf(r))
-  return r.json()
-}
-
 // 잘못 만든 기록 → 휴지통(되살리기 가능)
 const trashing = ref(false)
 async function trashOrphans() {
@@ -91,10 +86,10 @@ async function trashOrphans() {
   <section class="fc2-folders" aria-labelledby="fc2-folders-title">
     <h3 id="fc2-folders-title">{{ db ? 'DB 제작 폴더' : 'FC2 영상 폴더' }}</h3>
     <p v-if="db" class="auth-help">여기 넣은 폴더는 라이브러리에 안 보이고 스캔해서 DB(품번·코덱·작품 정보)만 미리 만듭니다. 나중에 같은 경로를 설정 › FC2 › 영상 폴더에 넣으면 만들어 둔 DB를 그대로 가져갑니다.</p>
-    <p class="auth-help">서버가 이 폴더들을 <b>읽기만</b> 합니다(파일을 만들거나 옮기거나 지우지 않음). Docker에서는 영상 폴더를 읽기 전용(<code>:ro</code>)으로 연결하세요.</p>
+    <p class="auth-help">스캔은 이 폴더들을 <b>읽기만</b> 합니다. Docker에서는 읽기 전용(<code>:ro</code>) 연결을 권장하지만, <b>supjav 본편을 받거나 휴지통을 쓸 폴더는 쓰기 가능</b>으로 연결해야 합니다.</p>
     <ol class="root-list">
       <li v-for="(root, i) in roots" :key="root.id ?? `new-${i}`">
-        <FolderRow v-model:name="root.name" v-model:path="root.path" :busy="busy" :browse="listDirs" @remove="remove(i)">
+        <FolderRow v-model:name="root.name" v-model:path="root.path" :busy="busy" :browse="serverDirs" :create="makeServerDir" @remove="remove(i)">
           <USwitch v-model="root.enabled" :aria-label="`${root.name} 사용`" />
         </FolderRow>
         <p v-if="root.id" class="auth-help">
